@@ -266,7 +266,9 @@
         '<div style="display:grid;gap:24px;grid-template-columns:1.05fr .95fr;align-items:start">' +
         '<div class="inspect-stage" style="aspect-ratio:4/3">' +
         '<div style="position:absolute;inset:0;background:radial-gradient(circle at 50% 45%, #24443F, #0F172A)"></div>' +
-        '<div style="position:absolute;width:52%;left:24%;top:22%">' + illo.package({}) + '</div>' +
+        (window.LocklyLive && window.LocklyLive.captureHtml && window.LocklyLive.captureHtml()
+          ? window.LocklyLive.captureHtml()
+          : '<div style="position:absolute;width:52%;left:24%;top:22%">' + illo.package({}) + '</div>') +
         (pending ? '<div class="scanline"></div><div class="ring-pulse"></div>' : '') +
         (ai === 'result' && outcome === 'rejected' ? '<span class="chip chip-danger" style="position:absolute;left:14px;top:14px">' + I('x') + esc(L('Blocked', 'ถูกบล็อก')) + '</span>' : '') +
         (ai === 'result' && outcome === 'approved' ? '<span class="chip chip-ok" style="position:absolute;left:14px;top:14px">' + I('check') + esc(L('Cleared', 'ผ่าน')) + '</span>' : '') +

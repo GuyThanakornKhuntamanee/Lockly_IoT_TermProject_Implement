@@ -94,8 +94,8 @@ async def events(
     async def stream():
         try:
             yield "retry: 3000\n\n"
-            for event in bus.recent(next(iter(scopes)), limit=5):
-                yield f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
+            # No history replay: a reconnect must not trigger a burst of client
+            # re-renders (that looked like flicker). Clients fetch state on load.
             while True:
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=15)

@@ -13,6 +13,7 @@ Measured on 28 Nov 2026. Only what was actually run appears here.
 | Access surface | `node tools/access_check.cjs` | **17/17** — `/` redirects to `/mobile`, kiosk token gate, mobile back never opens the kiosk |
 | No flicker loop | `node tools/flicker_check.cjs <url>` | **0 full re-renders in 10 s** on kiosk/mobile/admin (was every ~2 s) |
 | Live values | `node tools/live_values_check.cjs` | weight follows the node (1.50 → 2.50 kg) with **0 full re-renders** |
+| Kiosk UX regressions | `node tools/ui_diagnose.cjs` | 0 renders with a modal open; cancel releases the reservation; capture shows the still (blob), AI screen shows the same photo |
 
 What the pytest suite pins down:
 

@@ -50,6 +50,9 @@
       headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(opts.json);
     }
+    if (opts.form) {
+      opts.body = opts.form;  // the browser sets the multipart boundary
+    }
     return fetch(path, {
       method: opts.method || 'GET',
       headers: headers,
@@ -73,6 +76,14 @@
   function toastErr(err) {
     var msg = (err && err.message) || 'Request failed';
     C.toast(msg, 'err');
+  }
+
+  // Re-rendering while a <dialog> is open replays its entrance animation, which
+  // reads as flicker. Data still updates; the screen repaints when the modal closes.
+  function safeRender() {
+    var S = C.getState();
+    if (S && S.modal) return;
+    C.render();
   }
 
   var ITEM_KEYS = { backpack: 'backpack', 'laptop sleeve': 'sleeve', sleeve: 'sleeve', 'gym bag': 'gym', documents: 'docs', docs: 'docs', groceries: 'grocery', grocery: 'grocery', 'motorcycle helmet': 'helmet', helmet: 'helmet', raincoat: 'coat', coat: 'coat', phone: 'phone' };
@@ -177,7 +188,7 @@
     var S = C.getState();
     st.serverTx = list || st.serverTx;
     S.db.tx = (st.serverTx || []).map(mapTx);
-    C.render();
+    safeRender();
   }
 
   function upsertTx(record) {
@@ -212,7 +223,7 @@
         }
         upsertTx({ id: snap.tx.id, storage: mapStorage(snap.tx.status) });
       }
-      if (changed) C.render();
+      if (changed) safeRender();
       return snap;
     });
   }
@@ -401,8 +412,16 @@
   LIVE.camPreview = function (state) {
     if (!LIVE.active) return null;
     var q = '?token=' + encodeURIComponent(st.config.kiosk_token);
-    if (state === 'captured' && st.inspectionId) {
-      return '<div class="cam-frame"><img src="/api/kiosk/inspections/' + encodeURIComponent(st.inspectionId) + '/image' + q +
+    if (state === 'captured' && !st.captureUrl) {
+      // The prototype flips to 'captured' when the countdown ends; fetch the still
+      // then (once) so the review shows the photo instead of the live stream.
+      if (!st.capturePending) grabStill();
+    }
+    if (state === 'captured' && (st.captureUrl || st.inspectionId)) {
+      var src = st.captureUrl
+        ? st.captureUrl
+        : '/api/kiosk/inspections/' + encodeURIComponent(st.inspectionId) + '/image' + q;
+      return '<div class="cam-frame"><img src="' + src +
         '" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">' +
         '<span class="chip chip-ok" style="position:absolute;left:14px;top:14px"><span class="dot"></span>' +
         C.esc(C.L('Photo captured', 'ถ่ายภาพแล้ว')) + '</span></div>';
@@ -412,6 +431,29 @@
       (state === 'counting' ? '<div class="cam-count">' + (C.getState().dep.capN || 1) + '</div>' : '') +
       (state === 'counting' && C.getState().dep.capN === 1 ? '<div class="cam-flash"></div>' : '') + '</div>';
   };
+
+  // The AI screen keeps its scan animation but shows the real capture instead of
+  // the prototype illustration while live.
+  LIVE.captureHtml = function () {
+    if (!LIVE.active || !st.captureUrl) return null;
+    return '<img src="' + st.captureUrl +
+      '" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">';
+  };
+
+  function grabStill() {
+    if (!st.config || !st.config.kiosk_token) return;
+    if (st.capturePending) return;
+    st.capturePending = true;
+    var url = '/api/kiosk/camera/still?token=' + encodeURIComponent(st.config.kiosk_token);
+    fetch(url).then(function (res) { return res.ok ? res.blob() : null; }).then(function (blob) {
+      st.capturePending = false;
+      if (!blob) return;
+      if (st.captureUrl) URL.revokeObjectURL(st.captureUrl);
+      st.captureBlob = blob;
+      st.captureUrl = URL.createObjectURL(blob);
+      C.render();
+    }).catch(function () { st.capturePending = false; });
+  }
 
   LIVE.claimUrl = function (tx) {
     if (!LIVE.active) return null;
@@ -446,7 +488,7 @@
     if (weight.length) target.weight = weight.slice(-48);
     if (motion.length) target.imu = motion.slice(-48);
     if (light.length) target.light = light.slice(-48);
-    C.render();
+    safeRender();
   };
 
   LIVE.pickupUrl = function (fallback) {
@@ -468,7 +510,9 @@
   }
 
   wrap('dep-sel-confirm', function (orig) {
-    api('/api/kiosk/deposit', { method: 'POST' }).then(function (tx) {
+    var request = api('/api/kiosk/deposit', { method: 'POST' });
+    st.depositPromise = request;
+    request.then(function (tx) {
       st.txId = tx.id;
       st.inspectionId = null;
       st.claimToken = null;
@@ -487,9 +531,24 @@
   wrap('cam-capture', function (orig) {
     orig();
     if (!st.txId) return;
+    if (st.captureUrl) { URL.revokeObjectURL(st.captureUrl); st.captureUrl = null; st.captureBlob = null; }
+    st.capturePending = false;
+    st.inspectionId = null;
     api('/api/kiosk/deposit/' + st.txId + '/capture', { method: 'POST' }).then(function (prep) {
       st.capturePrep = prep;
     }).catch(function () { /* capture still allowed; lighting is advisory */ });
+  });
+
+  wrap('cam-retake', function (orig) {
+    if (st.captureUrl) { URL.revokeObjectURL(st.captureUrl); st.captureUrl = null; st.captureBlob = null; }
+    st.inspectionId = null;
+    orig();
+  });
+
+  wrap('ai-retake', function (orig) {
+    if (st.captureUrl) { URL.revokeObjectURL(st.captureUrl); st.captureUrl = null; st.captureBlob = null; }
+    st.inspectionId = null;
+    orig();
   });
 
   wrap('cam-use', function (orig) {
@@ -497,7 +556,13 @@
     var S = C.getState();
     S.dep.ai = 'pending';
     C.go('06');
-    api('/api/kiosk/deposit/' + st.txId + '/inspection?flash_ack=true', { method: 'POST' })
+    var options = { method: 'POST' };
+    if (st.captureBlob) {
+      var form = new FormData();
+      form.append('image', st.captureBlob, 'capture.jpg');
+      options.form = form;
+    }
+    api('/api/kiosk/deposit/' + st.txId + '/inspection?flash_ack=true', options)
       .then(function (result) {
         var s = C.getState();
         st.inspectionId = result.id;
@@ -514,6 +579,43 @@
         s.dep.aiError = err.message;
         C.render();
       });
+  });
+
+  wrap('dep-cancel-confirm', function (orig) {
+    // Wait for an in-flight reservation so a fast "cancel" still reaches the server.
+    Promise.resolve(st.depositPromise).catch(function () {}).then(function () {
+      if (!st.txId) { orig(); return; }
+      api('/api/kiosk/deposit/' + st.txId + '/cancel', { method: 'POST' })
+        .then(function () {
+          st.captureUrl = null;
+          st.captureBlob = null;
+          st.inspectionId = null;
+          refreshAll();
+          orig();
+        })
+        .catch(function (err) {
+          if (err.status === 409 || err.status === 404) { orig(); return; }
+          toastErr(err);
+        });
+    });
+  });
+
+  // Leaving the kiosk mid-deposit must not leave a reservation behind.
+  function abandonDeposit() {
+    if (!st.txId) return;
+    api('/api/kiosk/deposit/' + st.txId + '/cancel', { method: 'POST' })
+      .then(function () { refreshAll(); })
+      .catch(function () {});
+  }
+
+  wrap('k-idle', function (orig) {
+    abandonDeposit();
+    orig();
+  });
+
+  wrap('k-welcome', function (orig) {
+    abandonDeposit();
+    orig();
   });
 
   wrap('ai-continue', function (orig) {

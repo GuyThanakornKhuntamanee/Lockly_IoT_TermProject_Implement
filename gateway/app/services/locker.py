@@ -728,6 +728,29 @@ class LockerService:
             await self._save_locker(status="available", active_tx=None)
             return {"locker": self.locker_public()}
 
+    async def admin_cancel_session(self) -> dict:
+        """Operator escape hatch for a stuck pre-storage session (no stored item)."""
+        async with self.lock:
+            tx = self.active_tx
+            if not tx:
+                await self._save_locker(status="available", active_tx=None)
+                return {"locker": self.locker_public(), "cancelled": None}
+            stuck = {
+                "reserved", "inspecting", "inspection_failed", "ready_to_unlock",
+                "awaiting_placement", "awaiting_confirm", "awaiting_closure",
+                "retrieval_quoted", "payment_pending", "paid",
+            }
+            if tx.get("status") not in stuck:
+                raise DomainError(409, "not_cancellable", f"Transaction is {tx.get('status')}")
+            tx["status"] = "cancelled"
+            tx.setdefault("events", []).append(
+                {"at": time.time(), "type": "admin_cancelled", "detail": "operator cleared a stuck session"}
+            )
+            await self._save_tx(tx)
+            self.active_tx = None
+            await self._save_locker(status="available", active_tx=None)
+            return {"locker": self.locker_public(), "cancelled": tx["id"]}
+
     async def settings_view(self) -> dict:
         stored = await asyncio.to_thread(self.store.get, "settings") or {}
         return {

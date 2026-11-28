@@ -136,6 +136,12 @@ async def resolve_recovery(request: Request, _: dict = Depends(require_admin)) -
     return await service(request).resolve_recovery()
 
 
+@router.post("/session/cancel")
+async def cancel_session(request: Request, _: dict = Depends(require_admin)) -> dict:
+    """Clear a stuck reservation that never reached storage."""
+    return await service(request).admin_cancel_session()
+
+
 @router.get("/health")
 async def health(request: Request, _: dict = Depends(require_admin)) -> dict:
     svc = service(request)
