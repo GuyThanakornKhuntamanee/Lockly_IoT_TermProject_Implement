@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from ..hardware.camera import CameraError, decode_qr, read_upload
 from ..models import SessionPin, VerifyPinBody
 from ..services.locker import DomainError, LockerService
-from .deps import is_loopback, require_kiosk
+from .deps import require_kiosk
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/kiosk", tags=["kiosk"])
@@ -229,10 +229,8 @@ async def still(request: Request, token: str | None = None, x_kiosk_token: str |
 
 @router.get("/camera/stream")
 async def stream(request: Request, token: str | None = None, x_kiosk_token: str | None = Header(default=None)):
-    """MJPEG preview. Local-only: it is never routed through the public tunnel."""
+    """MJPEG preview. The kiosk token is the credential; it is never an open feed."""
     kiosk(request, x_kiosk_token or token)
-    if not is_loopback(request) and request.app.state.settings.app_mode != "mock":
-        raise DomainError(403, "stream_local_only", "Live preview is available on the kiosk host only")
     camera = service(request).camera
 
     async def frames():
@@ -242,5 +240,6 @@ async def stream(request: Request, token: str | None = None, x_kiosk_token: str 
             await asyncio.sleep(0.12)
 
     return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
+
 
 

@@ -64,14 +64,25 @@ async function main() {
   };
   const goto = async url => { await send('Page.navigate', { url }); await sleep(2500); };
 
-  // 1. kiosk page reached from the LAN (the Pi) must refuse to run
+  // 1. the public root is a landing page, not the kiosk
   await goto(LAN + '/');
   const lanText = await ev('document.body.innerText');
-  check('LAN kiosk is blocked', /หน้าจอของตู้เท่านั้น/.test(lanText));
-  check('LAN kiosk exposes no demo panel', !(await ev('!!document.querySelector("#demo-fab")')));
+  check('public root is the landing page', /My storage/.test(lanText));
+  check('landing exposes no kiosk UI', !(await ev('!!document.querySelector("#demo-fab")')));
+
+  // 1b. kiosk without a device token is refused
+  await goto(LAN + '/kiosk');
+  const blockedText = await ev('document.body.innerText');
+  check('kiosk without token is blocked', /ต้องเปิดด้วย token/.test(blockedText));
+
+  // 1c. kiosk with the device token works from anywhere
+  await goto(LAN + '/kiosk?kiosk=' + encodeURIComponent(ENV.KIOSK_TOKEN));
+  await sleep(1500);
+  check('kiosk with token boots live over the tunnel', await ev('!!(window.LocklyLive && window.LocklyLive.active)'));
+  check('remote kiosk sees the real locker', /Locker|ตู้/.test(await ev('document.body.innerText')));
 
   // 2. kiosk on the device itself runs the live UI without prototype scaffolding
-  await goto(LOCAL + '/');
+  await goto(LOCAL + '/kiosk');
   check('local kiosk boots live', await ev('!!(window.LocklyLive && window.LocklyLive.active)'));
   check('demo panel hidden', (await ev('getComputedStyle(document.querySelector("#demo-fab")||document.body).display')) === 'none');
   check('screen navigator hidden', (await ev('getComputedStyle(document.querySelector("#nav-fab")||document.body).display')) === 'none');

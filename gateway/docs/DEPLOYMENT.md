@@ -95,8 +95,11 @@ pkill -f "influxd --bolt-path"      # database
 sudo systemctl stop mosquitto       # broker (or keep it running)
 ```
 
-Kiosk display: open `http://127.0.0.1:8000/` in Chromium (full-screeen via the browser menu). No
-autostart is configured.
+Kiosk display: open `http://127.0.0.1:8000/kiosk` in Chromium on the Pi (loopback needs no token).
+On a **different computer** used as the kiosk screen, open
+`http://<pi-ip>:8000/kiosk?kiosk=<KIOSK_TOKEN>` once — the token is stored on that device and the
+address bar is cleaned. `/` is a user landing page and never shows the kiosk. No autostart is
+configured.
 
 Verify on the Pi:
 
@@ -208,7 +211,9 @@ Security posture of the public entry point (verified from outside through the tu
 
 | Path | Result |
 |---|---|
-| `/`, `/kiosk` | blocked page ("kiosk on the device only") |
+| `/` | landing page (user / admin links only) |
+| `/kiosk` without a token | blocked page |
+| `/kiosk?kiosk=<token>` | the kiosk UI (device credential) |
 | `/api/config` | non-secret config; `kiosk_token: null` (forwarded headers are never loopback) |
 | `/api/kiosk/*` | 401 without the device-only token |
 | `/api/dev/*` | 403 |

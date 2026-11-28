@@ -855,13 +855,28 @@
     if (!window.LOCKLY_LIVE_BOOT) return;
     api('/api/config').then(function (config) {
       var path = window.location.pathname;
-      var kioskPage = path === '/' || path === '/index.html' || path === '/kiosk';
+      var kioskPage = path === '/index.html' || path === '/kiosk';
+
+      // A kiosk display on another computer authenticates with the kiosk token in
+      // the URL once: /kiosk?kiosk=<token>. It is then kept on that device only.
+      var params = new URLSearchParams(window.location.search);
+      var urlToken = params.get('kiosk') || params.get('token');
+      if (urlToken) {
+        window.localStorage.setItem('lockly-kiosk-token', urlToken);
+        window.history.replaceState(null, '', window.location.pathname);
+        config.kiosk_token = urlToken;
+      } else if (kioskPage && !config.kiosk_token) {
+        var stored = window.localStorage.getItem('lockly-kiosk-token');
+        if (stored) config.kiosk_token = stored;
+      }
+
       if (kioskPage && !config.kiosk_token) {
-        // The kiosk UI is a local device surface. A browser on the LAN must not
-        // get the prototype fixture world instead.
+        // The kiosk UI is a device surface with its own credential; a random visitor
+        // must not get the prototype fixture world.
         blockPage(
-          'Kiosk ใช้งานได้บนหน้าจอของตู้เท่านั้น',
-          'Open this page on the Raspberry Pi itself. For your own storage, use the link on your phone.'
+          'Kiosk ต้องเปิดด้วย token ของอุปกรณ์',
+          'Open <code>/kiosk?kiosk=&lt;token&gt;</code> on the kiosk device. ' +
+          'สำหรับผู้ใช้ทั่วไป: <a style="color:#5EEAD4" href="/mobile">เปิดรายการฝากของฉัน</a>'
         );
         return;
       }

@@ -172,7 +172,7 @@ def create_app(
         ("/pay", "pay.html"),
         ("/claim", "mobile.html"),
         ("/shared", "mobile.html"),
-        ("/", "index.html"),
+        ("/", "landing.html"),
         ("/index.html", "index.html"),
         ("/kiosk", "index.html"),
         ("/mobile", "mobile.html"),

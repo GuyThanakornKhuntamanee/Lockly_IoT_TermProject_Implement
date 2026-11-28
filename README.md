@@ -49,8 +49,9 @@ cd ai-service
 .\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
 ```
 
-Open <http://127.0.0.1:8000/> (kiosk), `/mobile` (owner), `/admin` (dashboard),
-`/pay?session=...` (simulated checkout).
+Open <http://127.0.0.1:8000/kiosk> (kiosk), `/mobile` (owner), `/admin` (dashboard),
+`/pay?session=...` (simulated checkout). `/` is a landing page, not the kiosk. A kiosk screen on
+another computer authenticates once with `/kiosk?kiosk=<KIOSK_TOKEN>`.
 
 ### Demo in 30 seconds
 

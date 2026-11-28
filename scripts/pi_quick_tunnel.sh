@@ -37,4 +37,7 @@ sleep 12
 
 echo "tunnel: $URL"
 echo "public_base_url updated in $LOCKLY/.env and the gateway restarted"
+TOKEN=$(grep '^KIOSK_TOKEN=' "$LOCKLY/.env" | cut -d= -f2)
+echo "users  : $URL/mobile"
+echo "kiosk  : $URL/kiosk?kiosk=$TOKEN   (device credential; do not share)"
 curl -s -o /dev/null -w "health via tunnel: %{http_code}\n" "$URL/health" || true
