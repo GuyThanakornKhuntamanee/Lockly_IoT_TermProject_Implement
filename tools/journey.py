@@ -14,8 +14,10 @@ from pathlib import Path
 import httpx
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE = "http://127.0.0.1:8000"
-NODE = "http://127.0.0.1:8099"
+import os
+
+BASE = os.environ.get("LOCKLY_BASE", "http://127.0.0.1:8000")
+NODE = os.environ.get("LOCKLY_NODE", "http://127.0.0.1:8099")
 
 
 def env() -> dict[str, str]:

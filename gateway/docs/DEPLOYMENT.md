@@ -132,6 +132,52 @@ nohup .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 > ~/
 
 Then run the gateway with `APP_MODE=real` (this is the deployed mode on the Pi now).
 
+## Test on the Pi (SSH)
+
+```bash
+ssh hextech@pi-6733203421.local
+
+# 1. are the services up?
+sudo systemctl is-active mosquitto
+curl -s -o /dev/null -w 'influx %{http_code}\n' http://127.0.0.1:8086/health
+curl -s -o /dev/null -w 'ai     %{http_code}\n' http://127.0.0.1:8001/health
+curl -s http://127.0.0.1:8000/health; echo          # expect "mode":"real"
+
+# 2. real Gemini with a known photo (AI service venv)
+cd ~/Lockly/ai-service && .venv/bin/python tools_probe.py
+
+# 3. camera capture
+TOKEN=$(grep '^KIOSK_TOKEN=' ~/Lockly/.env | cut -d= -f2)
+curl -s -o /tmp/still.jpg -w 'still %{http_code} %{size_download} bytes\n' \
+  -H "x-kiosk-token: $TOKEN" http://127.0.0.1:8000/api/kiosk/camera/still
+
+# 4. real-mode deposit inspection (camera -> Gemini), no unlock attempted
+cd ~/Lockly/gateway && .venv/bin/python ~/Lockly/tools/pi_real_probe.py
+
+# 5. full deposit+retrieval journey on the Pi, laptop acting as the locker node
+#    (second gateway instance: same MQTT client id would kick the deployed one off)
+cd ~/Lockly/gateway
+APP_MODE=mock CAMERA_SOURCE=mock PRESENCE_SOURCE=mock LIGHT_SOURCE=mock \
+MQTT_CLIENT_ID=gateway-01-test PUBLIC_BASE_URL=http://172.20.10.9:8010 \
+nohup .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8010 \
+  > ~/Lockly/logs-mock.txt 2>&1 &
+```
+
+On the laptop:
+
+```powershell
+# node simulator publishing to the Pi broker over the LAN
+gateway\.venv\Scripts\python simulators\node.py --manual --port 8199 `
+  --mqtt-host 172.20.10.9 --mqtt-port 1883
+
+# full journey against the Pi gateway + that simulator
+$env:LOCKLY_BASE = "http://172.20.10.9:8010"
+$env:LOCKLY_NODE = "http://127.0.0.1:8199"
+gateway\.venv\Scripts\python tools\journey.py
+```
+
+Stop the test instance afterwards: `sudo fuser -k 8010/tcp` on the Pi.
+
 ## Recommended startup order
 
 1. Mosquitto → 2. InfluxDB → 3. AI service → 4. Gateway → 5. Node simulator (dev) or power the ESP32.

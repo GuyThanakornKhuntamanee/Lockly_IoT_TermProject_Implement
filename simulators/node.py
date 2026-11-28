@@ -195,10 +195,16 @@ class Control(BaseHTTPRequestHandler):
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8099)
+    parser.add_argument("--mqtt-host", default=None, help="broker host (default: .env MQTT_HOST)")
+    parser.add_argument("--mqtt-port", type=int, default=None, help="broker port (default: .env MQTT_PORT)")
     parser.add_argument("--manual", action="store_true", help="do not move weight automatically")
     args = parser.parse_args()
     STATE.auto = not args.manual
     env = load_env()
+    if args.mqtt_host:
+        env["MQTT_HOST"] = args.mqtt_host
+    if args.mqtt_port:
+        env["MQTT_PORT"] = str(args.mqtt_port)
     server = HTTPServer(("127.0.0.1", args.port), Control)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"control API on http://127.0.0.1:{args.port} (auto={STATE.auto})")
