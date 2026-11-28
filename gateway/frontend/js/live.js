@@ -700,6 +700,12 @@
   });
 
   /* ---------------- mobile ---------------- */
+  // The kiosk is a device surface; a phone user pressing "back" from claim /
+  // payment / recovery must land on their own storage, never on a kiosk URL.
+  wrap('m-go-kiosk', function () {
+    C.go('20');
+  });
+
   /* Recovery is not implemented server-side in this build; never accept a code
      in the browser, and never show the fixture code as if it were real. */
   wrap('m-rec-redeem', function () {
@@ -851,6 +857,10 @@
         st.ownerToken = claim.token;
         window.localStorage.setItem('lockly-owner-token', claim.token);
         st.txId = claim.tx.id;
+        // Drop the claim URL from history so "back" cannot re-open it endlessly.
+        if (window.location.pathname === '/claim') {
+          window.history.replaceState(null, '', '/mobile');
+        }
         C.go('20');
         return refreshOwner();
       }).catch(function (err) {
@@ -862,6 +872,7 @@
       return api('/api/shared/accept', { method: 'POST', json: { token: token } }).then(function (shared) {
         st.ownerToken = shared.token;
         window.localStorage.setItem('lockly-owner-token', shared.token);
+        window.history.replaceState(null, '', '/mobile');
         C.go('20');
         return refreshOwner();
       }).catch(toastErr);

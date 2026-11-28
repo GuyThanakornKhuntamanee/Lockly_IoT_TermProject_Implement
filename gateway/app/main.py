@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .ai import build_ai
@@ -168,11 +168,15 @@ def create_app(
 
         return handler
 
+    @app.get("/", include_in_schema=False)
+    async def root() -> RedirectResponse:
+        # The public entry point is the user surface. The kiosk is a device URL.
+        return RedirectResponse("/mobile", status_code=307)
+
     for path, filename in (
         ("/pay", "pay.html"),
         ("/claim", "mobile.html"),
         ("/shared", "mobile.html"),
-        ("/", "landing.html"),
         ("/index.html", "index.html"),
         ("/kiosk", "index.html"),
         ("/mobile", "mobile.html"),

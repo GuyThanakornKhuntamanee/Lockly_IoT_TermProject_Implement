@@ -50,8 +50,8 @@ cd ai-service
 ```
 
 Open <http://127.0.0.1:8000/kiosk> (kiosk), `/mobile` (owner), `/admin` (dashboard),
-`/pay?session=...` (simulated checkout). `/` is a landing page, not the kiosk. A kiosk screen on
-another computer authenticates once with `/kiosk?kiosk=<KIOSK_TOKEN>`.
+`/pay?session=...` (simulated checkout). `/` redirects to `/mobile`; the kiosk is a device URL and a
+kiosk screen on another computer authenticates once with `/kiosk?kiosk=<KIOSK_TOKEN>`.
 
 ### Demo in 30 seconds
 

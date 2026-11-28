@@ -64,11 +64,12 @@ async function main() {
   };
   const goto = async url => { await send('Page.navigate', { url }); await sleep(2500); };
 
-  // 1. the public root is a landing page, not the kiosk
+  // 1. the public root redirects to the user page, never the kiosk
   await goto(LAN + '/');
   const lanText = await ev('document.body.innerText');
-  check('public root is the landing page', /My storage/.test(lanText));
-  check('landing exposes no kiosk UI', !(await ev('!!document.querySelector("#demo-fab")')));
+  check('public root lands on the user page', /รายการฝากของฉัน/.test(lanText));
+  check('root path is /mobile', (await ev('location.pathname')) === '/mobile');
+  check('public root exposes no kiosk UI', (await ev('getComputedStyle(document.querySelector("#demo-fab")||document.body).display')) === 'none');
 
   // 1b. kiosk without a device token is refused
   await goto(LAN + '/kiosk');
@@ -104,6 +105,13 @@ async function main() {
   await goto(LOCAL + '/mobile');
   check('mobile boots live', await ev('!!(window.LocklyLive && window.LocklyLive.active)'));
   check('mobile hides the demo panel', (await ev('getComputedStyle(document.querySelector("#demo-fab")||document.body).display')) === 'none');
+  // claim/payment/recovery screens carry a "back to kiosk" action in the
+  // prototype; for a phone user it must go to their storage instead.
+  await ev('window.LocklyCore.go("28")');
+  await ev('window.LocklyActs["m-go-kiosk"]("02")');
+  await sleep(500);
+  check('mobile back does not open the kiosk', (await ev('window.LocklyCore.getState().screen')) === '20');
+  check('mobile stays on the user URL', (await ev('location.pathname')) === '/mobile');
 
   ws.close();
   chrome.kill();

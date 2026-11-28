@@ -211,7 +211,7 @@ Security posture of the public entry point (verified from outside through the tu
 
 | Path | Result |
 |---|---|
-| `/` | landing page (user / admin links only) |
+| `/` | 307 redirect to `/mobile` (the user surface) |
 | `/kiosk` without a token | blocked page |
 | `/kiosk?kiosk=<token>` | the kiosk UI (device credential) |
 | `/api/config` | non-secret config; `kiosk_token: null` (forwarded headers are never loopback) |
