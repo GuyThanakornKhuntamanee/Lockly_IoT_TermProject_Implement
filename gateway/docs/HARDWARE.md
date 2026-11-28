@@ -1,0 +1,93 @@
+# Hardware
+
+## Gateway — Raspberry Pi 5 (8 GB)
+
+Discovered on the actual device:
+
+| Item | Value |
+|---|---|
+| Model | Raspberry Pi 5 Model B Rev 1.1, 8 GB |
+| OS | Debian GNU/Linux 13 (trixie), kernel 6.18 |
+| Python | 3.13.5 (PEP 668 → always use a venv) |
+| Storage | 29 GB SD, ~6 GB free — watch this before adding large packages |
+| Camera | Camera Module 3 (Sony IMX708) on CSI — **verified**, 1640×1232 JPEG |
+| UART | `/dev/serial0` → `/dev/ttyAMA10` (GPIO14/15), `dtparam=uart0=on`, console stays on tty1 |
+| USB | 2 controllers: hub 1/3 (USB2, 2 ports) + hub 2/4 (USB3, 1 port); `uhubctl` reports `ppps` |
+| I²C/SPI/GPIO | enabled; user `hextech` in `gpio`, `i2c`, `spi`, `video`, `dialout` |
+
+### Camera
+
+- Backend capture uses Picamera2 with two streams: `main` 1640×1232 (stills) and `lores` 960×540
+  (MJPEG preview). The preview is served by FastAPI and is local-only.
+- The kiosk asks for a capture; the frontend shows the white screen overlay for at most
+  `SCREEN_FLASH_MAX_MS`, then the backend waits `SCREEN_FLASH_SETTLE_MS` before grabbing a still.
+- Autofocus/auto-exposure come from the Pi camera stack; frame brightness is not controllable from a
+  browser beyond the white overlay.
+
+### Light sensor — KY-018 through ESP32 #2 (UART)
+
+The Pi has no ADC. An ESP32 reads the KY-018 analog output and prints newline JSON:
+
+```json
+{"sensor":"light","raw_value":1240,"status":"ok"}
+```
+
+- Firmware: `gateway/firmware/light_bridge/light_bridge.ino`
+- Wiring: KY-018 `AO` → ESP32 GPIO34, `VCC` → 3V3, `GND` → GND; ESP32 `TX` (GPIO1) → Pi pin 10
+  (GPIO15); common ground. Pi side: `/dev/serial0`, 115200 8N1.
+- `raw_value` is a 12-bit ADC count, **not lux**. The gateway stores counts and a calibrated
+  `level` 0–100; the direction of the response depends on the module and must be measured on the rig.
+- Invalid lines are dropped. A garbage/absent stream leaves the reading unavailable — never zero.
+
+### External ultrasonic presence (Commercial Mode)
+
+- HC-SR04 outside the locker, on the gateway only. It is not used as evidence of item placement and
+  there is no ultrasonic inside the locker.
+- Default pins in `.env`: `PI_TRIGGER_PIN=23`, `PI_ECHO_PIN=24`. **Proposed, not yet verified.**
+- The echo line is 5 V: it must go through a divider (e.g. 1 kΩ / 2 kΩ) before the 3.3 V GPIO.
+- Readings below 10 cm or above 4 m are treated as **invalid**, and invalid readings never count as
+  "absent"; Commercial Mode exits on confirmed presence and returns only after confirmed absence.
+- Debounce: `PRESENCE_DEBOUNCE_MS`; absence needs `PRESENCE_IDLE_SECONDS` of no presence.
+
+### Lighting
+
+| Mode | Behaviour |
+|---|---|
+| `screen_only` (default) | white kiosk overlay only; no USB switching |
+| `usb_power` | `uhubctl -l <hub> -p <port> -a on/off` around the capture, then restored in `finally` |
+
+- The supplied hub/port (`USB_HUB_LOCATION=1`, `USB_HUB_PORT=2`) is a **candidate, not verified**.
+  `uhubctl` needs root; the gateway is never run as root. Enabling this mode therefore needs either a
+  sudoers rule for that exact command or a udev rule — documented, not yet installed.
+- Safety: the adapter refuses to switch when any USB storage is attached and refuses when `uhubctl`
+  cannot prove the port. Switching is always restored, including on error and timeout.
+
+## Locker node — ESP32 #1
+
+From the real firmware (`references/esp32-smartlock`):
+
+| Peripheral | Pin | Notes |
+|---|---|---|
+| HX711 DOUT / SCK | GPIO32 / GPIO33 | load cell; **`HX711_CALIBRATED 0`** → no weight is published until calibrated |
+| MPU6050 SDA / SCL | GPIO21 / GPIO22 | I²C, 2 G range, 21 Hz filter |
+| DS18B20 (KY-001 module) | GPIO25 | temperature; not a certified fire detector |
+| Solenoid relay | GPIO27 | active HIGH, 500 ms pulse; polarity reported verified by the owner |
+| Buzzer | GPIO26 | passive, LEDC 2 kHz |
+
+There is **no door-position sensor**. A successful command means the actuator was commanded.
+
+## Power and wiring cautions
+
+- Pi 5 USB ports share a power budget; two USB LED lamps should be on a powered hub if the display
+  and camera cause brownouts. `vcgencmd get_throttled` should stay `0x0`.
+- Do not power the ESP32 #2 bridge from a port that `usb_power` mode switches.
+- Never energise the solenoid from a pin that has not been confirmed; the firmware ships with
+  `SOLENOID_POLARITY_VERIFIED 1` and idle LOW based on the owner's bench test.
+
+## Still unverified (owner or bench work)
+
+1. HX711 calibration factors and zero offset (no weight telemetry without it).
+2. Actual HC-SR04 wiring, divider, and threshold on the real rig.
+3. ESP32 #2 flashed and its UART link to the Pi.
+4. Which USB hub/port the LED lamps use, and whether switching is safe there.
+5. Whether the kiosk display's white screen is bright enough for the room.
