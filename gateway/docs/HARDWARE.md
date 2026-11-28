@@ -15,10 +15,25 @@ Discovered on the actual device:
 | USB | 2 controllers: hub 1/3 (USB2, 2 ports) + hub 2/4 (USB3, 1 port); `uhubctl` reports `ppps` |
 | I²C/SPI/GPIO | enabled; user `hextech` in `gpio`, `i2c`, `spi`, `video`, `dialout` |
 
-### Camera
+### Camera and focus
 
 - Backend capture uses Picamera2 with two streams: `main` 1640×1232 (stills) and `lores` 960×540
-  (MJPEG preview). The preview is served by FastAPI and is local-only.
+  (MJPEG preview).
+- **Focus is adjustable.** `CAMERA_AF_MODE=continuous|auto|manual`, `CAMERA_AF_RANGE=normal|macro|full`,
+  `CAMERA_LENS_POSITION` (dioptres: 2.7 ≈ 37 cm, 2.0 ≈ 50 cm, 5 ≈ 20 cm), `CAMERA_AF_WAIT_MS`.
+  Default is continuous + full range, with an autofocus cycle before every still.
+- Runtime tuning on the rig:
+  - `GET /api/kiosk/camera/info?token=<KIOSK_TOKEN>` → `lens_position`, `af_state` (2 = focused),
+    `focus_fom`, `exposure_us`, `gain`.
+  - `POST /api/kiosk/camera/focus` `{"mode":"manual","lens_position":2.7}` or `{"mode":"continuous"}`.
+  - `tools/pi_focus_sweep.py` (on the Pi) autofocuses, prints the chosen position, then measures
+    sharpness (Laplacian variance) at fixed positions.
+- Measured on the bench (28 Nov): autofocus locks at **2.5–2.7 D ≈ 37–40 cm**, `AfState=2`,
+  `FocusFoM` 124–221. Sharpness stayed **5–12** at every lens position because the view was a flat
+  desk/wall: that is a texture/light problem, not a focus problem. The AI quality gate needs
+  brightness ≥ 50 and Laplacian variance ≥ 50, so an item with visible detail at 35–50 cm under the
+  LED lighting is required for an `allow`.
+- The preview is served by FastAPI and is token-gated, not public.
 - The kiosk asks for a capture; the frontend shows the white screen overlay for at most
   `SCREEN_FLASH_MAX_MS`, then the backend waits `SCREEN_FLASH_SETTLE_MS` before grabbing a still.
 - Autofocus/auto-exposure come from the Pi camera stack; frame brightness is not controllable from a

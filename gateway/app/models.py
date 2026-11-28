@@ -53,6 +53,11 @@ class LightBody(BaseModel):
     raw_value: float | None = Field(default=None, ge=0, le=4095)
 
 
+class FocusBody(BaseModel):
+    mode: Literal["continuous", "auto", "manual"]
+    lens_position: float | None = Field(default=None, ge=0, le=10)
+
+
 class AiBody(BaseModel):
     outcome: Literal["allow", "reject", "uncertain", "timeout", "failure"]
 

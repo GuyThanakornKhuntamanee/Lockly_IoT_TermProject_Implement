@@ -9,7 +9,7 @@ from fastapi import APIRouter, File, Header, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from ..hardware.camera import CameraError, decode_qr, read_upload
-from ..models import SessionPin, VerifyPinBody
+from ..models import FocusBody, SessionPin, VerifyPinBody
 from ..services.locker import DomainError, LockerService
 from .deps import require_kiosk
 
@@ -220,6 +220,36 @@ async def inspection_image(
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+@router.get("/camera/info")
+async def camera_info(
+    request: Request,
+    token: str | None = None,
+    x_kiosk_token: str | None = Header(default=None),
+) -> dict:
+    """Focus/exposure readout so the lens can be tuned on the real rig."""
+    kiosk(request, x_kiosk_token or token)
+    camera = service(request).camera
+    info = {"source": type(camera).__name__}
+    if hasattr(camera, "focus_info"):
+        info.update(await asyncio.to_thread(camera.focus_info))
+    return info
+
+
+@router.post("/camera/focus")
+async def camera_focus(
+    body: FocusBody,
+    request: Request,
+    token: str | None = None,
+    x_kiosk_token: str | None = Header(default=None),
+) -> dict:
+    """Typed focus control for tuning the Camera Module 3 on the real rig."""
+    kiosk(request, x_kiosk_token or token)
+    camera = service(request).camera
+    if not hasattr(camera, "set_focus"):
+        raise DomainError(409, "no_focus_control", "This camera adapter has no focus control")
+    return await asyncio.to_thread(camera.set_focus, body.mode, body.lens_position)
+
+
 @router.get("/camera/still")
 async def still(request: Request, token: str | None = None, x_kiosk_token: str | None = Header(default=None)) -> Response:
     kiosk(request, x_kiosk_token or token)
@@ -240,6 +270,8 @@ async def stream(request: Request, token: str | None = None, x_kiosk_token: str 
             await asyncio.sleep(0.12)
 
     return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
 
 
 

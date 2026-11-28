@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     influx_bucket: str = "lockly_telemetry"
 
     camera_source: Literal["mock", "webcam", "picamera"] = "mock"
+    camera_af_mode: Literal["continuous", "auto", "manual"] = "continuous"
+    camera_af_range: Literal["normal", "macro", "full"] = "full"
+    camera_lens_position: float = 2.7
+    camera_af_wait_ms: int = 500
     presence_source: Literal["mock", "gpio"] = "mock"
     light_source: Literal["mock", "uart"] = "mock"
     usb_lighting_mode: Literal["screen_only", "usb_power"] = "screen_only"
