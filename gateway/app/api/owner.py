@@ -56,7 +56,7 @@ async def pickup_qr(
 ) -> dict:
     svc = service(request)
     token = owner_token(authorization, x_owner_token)
-    tx_id = svc.owner_tx_id(token)
+    tx_id = svc.owner_only(token)
     qr = await svc.pickup_token(tx_id)
     return {
         "token": qr,

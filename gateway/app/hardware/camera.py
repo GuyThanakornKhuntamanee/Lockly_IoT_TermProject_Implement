@@ -102,7 +102,7 @@ class WebcamCamera(Camera):
 
 
 class PiCamera(Camera):
-    """Picamera2 keeps one configuration; stills come from the same pipeline."""
+    """Picamera2 with two streams: high-res stills and a light preview."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -116,10 +116,16 @@ class PiCamera(Camera):
         except ImportError as exc:
             raise CameraError("picamera2 is not installed on this host") from exc
         camera = Picamera2()
-        camera.configure(camera.create_video_configuration(main={"size": PREVIEW_SIZE}))
+        camera.configure(
+            camera.create_video_configuration(
+                main={"size": STILL_SIZE, "format": "XBGR8888"},
+                lores={"size": PREVIEW_SIZE, "format": "YUV420"},
+                display="lores",
+            )
+        )
         camera.start()
         self._camera = camera
-        time.sleep(0.4)
+        time.sleep(0.6)
 
     def close(self) -> None:
         if self._camera is not None:
@@ -130,8 +136,12 @@ class PiCamera(Camera):
     def grab(self, size: tuple[int, int] = STILL_SIZE) -> Capture:
         self.open()
         assert self._camera is not None
-        array = self._camera.capture_array("main")
-        frame = cv2.cvtColor(array, cv2.COLOR_RGB2BGR)
+        stream = "lores" if size == PREVIEW_SIZE else "main"
+        array = self._camera.capture_array(stream)
+        if stream == "lores":  # YUV420 -> BGR for JPEG
+            frame = cv2.cvtColor(array, cv2.COLOR_YUV2BGR_I420)
+        else:
+            frame = cv2.cvtColor(array, cv2.COLOR_BGRA2BGR)
         if (frame.shape[1], frame.shape[0]) != size:
             frame = cv2.resize(frame, size)
         ok, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92])

@@ -80,7 +80,7 @@
         U.kv([
           [L('Weight', 'น้ำหนัก'), '<span class="num">' + (sen.weight == null ? '—' : sen.weight.toFixed(2) + ' kg') + '</span>'],
           [L('Temperature', 'อุณหภูมิ'), '<span class="num">' + (sen.temp == null ? '—' : sen.temp.toFixed(1) + ' °C') + '</span>'],
-          [L('Presence', 'สิ่งของ'), esc(sen.ultra || '—')],
+          [L('Presence (external)', 'บุคคลภายนอก'), esc(sen.ultra || '—')],
           [L('Freshness', 'ความสด'), esc(freshNote)]
         ]) + (sen.temp != null ? CH.spark(C.SERIES.temp, 'line-2') : '') +
         '<button type="button" class="btn btn-outline btn-sm" data-act="admin-go" data-val="33" data-fk="ov-iot">' + I('activity') + esc(L('Open IoT monitoring', 'เปิดหน้าติดตาม IoT')) + '</button></div>' +
@@ -116,7 +116,7 @@
       }
       var hotspots = [
         { id: 'scale', x: 30, y: 62, label: L('Load cell', 'เซลล์โหลด') },
-        { id: 'ultra', x: 70, y: 40, label: L('Item ultrasonic', 'อัลตราโซนิกสิ่งของ') },
+        { id: 'ultra', x: 70, y: 40, label: L('External presence', 'เซ็นเซอร์ภายนอก') },
         { id: 'imu', x: 30, y: 30, label: L('MPU6050', 'MPU6050') },
         { id: 'temp', x: 70, y: 70, label: L('KY-001 temp', 'อุณหภูมิ KY-001') },
         { id: 'lock', x: 50, y: 50, label: L('Solenoid', 'โซลินอยด์') }
@@ -184,7 +184,7 @@
       box(600, 55, 120, 70, 'ESP32 Node', 'Arduino C/C++', 'var(--brand-ink)') +
       box(300, 175, 160, 60, 'AI Service', 'REST inspection') +
       box(40, 175, 120, 60, 'KY-018 / presence', 'local I/O') +
-      box(600, 175, 120, 60, 'Load · Ultra · IMU · Temp', 'attached') +
+      box(600, 175, 120, 60, 'Load · Presence · IMU · Temp', 'attached') +
       box(40, 250, 180, 40, 'Firebase RTDB · InfluxDB', 'protected access') +
       box(540, 250, 180, 40, 'Solenoid · Buzzer', 'authorized commands') +
       line(160, 280, 300, 280) + line(460, 280, 540, 280) +
@@ -482,7 +482,7 @@
     var id = (S.modal || '').split(':')[1] || 'scale';
     var data = {
       scale: [L('Load cell (HX711-class)', 'เซลล์โหลด (ระดับ HX711)'), L('Calibrated tare · stability window 2 s · proposed 5 kg capacity', 'เทียบศูนย์แล้ว · หน้าต่างคงที่ 2 วิ · ขีดจำกัด 5 กก. (ข้อเสนอ)')],
-      ultra: [L('Internal ultrasonic', 'อัลตราโซนิกภายใน'), L('Item presence / empty — not door position', 'มีสิ่งของ / ว่าง — ไม่ใช่ตำแหน่งประตู')],
+      ultra: [L('External presence', 'อัลตราโซนิกภายนอก'), L('Person outside — not a door sensor', 'บุคคลภายนอก — ไม่ใช่เซ็นเซอร์ประตู')],
       imu: [L('MPU6050', 'MPU6050'), L('Vibration anomaly is not proof of tampering', 'ค่าสั่นผิดปกติไม่ใช่หลักฐานการงัดแงะ')],
       temp: [L('KY-001 temperature', 'อุณหภูมิ KY-001'), L('Warning threshold configurable (demo 45 °C)', 'ขีดเตือนตั้งได้ (เดโม 45 °C)')],
       lock: [L('Solenoid lock', 'ล็อกโซลินอยด์'), L('Commands authorized by gateway only; ACK ≠ door closed', 'คำสั่งจากเกตเวย์เท่านั้น; ACK ≠ ประตูปิด')]

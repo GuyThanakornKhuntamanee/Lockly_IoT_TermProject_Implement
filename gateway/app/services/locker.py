@@ -561,11 +561,20 @@ class LockerService:
                 return {"token": session, "tx": self.tx_owner(tx)}
         raise DomainError(401, "claim_invalid", "Claim link is invalid or already used")
 
-    def owner_tx_id(self, session: str) -> str:
+    def _claim_scope(self, session: str) -> tuple[str, str]:
         payload = unsign(session, self.settings.admin_session_secret)
-        if not payload or payload.get("scope") != "owner":
+        if not payload or payload.get("scope") not in {"owner", "shared"}:
             raise DomainError(401, "invalid_session", "Owner session expired")
-        return str(payload["tx"])
+        return str(payload["tx"]), str(payload["scope"])
+
+    def owner_tx_id(self, session: str) -> str:
+        return self._claim_scope(session)[0]
+
+    def owner_only(self, session: str) -> str:
+        tx_id, scope = self._claim_scope(session)
+        if scope != "owner":
+            raise DomainError(403, "owner_only", "Shared access cannot manage this storage")
+        return tx_id
 
     async def owner_storage(self, session: str) -> dict:
         tx_id = self.owner_tx_id(session)
@@ -575,7 +584,7 @@ class LockerService:
         return self.tx_owner(tx)
 
     async def share(self, session: str, nickname: str, ttl_minutes: int) -> dict:
-        tx_id = self.owner_tx_id(session)
+        tx_id = self.owner_only(session)
         token = new_token(18)
         grant = {
             "id": f"SH-{secrets.token_hex(4).upper()}",
@@ -591,7 +600,7 @@ class LockerService:
                 "url": f"{self.settings.public_base_url}/shared?t={token}"}
 
     async def revoke_share(self, session: str, grant_id: str) -> dict:
-        tx_id = self.owner_tx_id(session)
+        tx_id = self.owner_only(session)
         grant = await asyncio.to_thread(self.store.get, f"grants/{grant_id}")
         if not grant or grant["tx_id"] != tx_id:
             raise DomainError(404, "grant_not_found", grant_id)

@@ -169,6 +169,9 @@ def create_app(
         return handler
 
     for path, filename in (
+        ("/pay", "pay.html"),
+        ("/claim", "mobile.html"),
+        ("/shared", "mobile.html"),
         ("/", "index.html"),
         ("/index.html", "index.html"),
         ("/kiosk", "index.html"),

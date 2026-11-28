@@ -64,22 +64,33 @@ class MockPresence(PresenceSensor):
 
 
 class GpioPresence(PresenceSensor):
-    """HC-SR04 on the Pi header. Echo must go through a divider (5 V -> 3.3 V)."""
+    """HC-SR04 on the Pi header. Echo must go through a divider (5 V -> 3.3 V).
+
+    An unwired or failed sensor must not look like a person: readings below
+    PRESENCE_MIN_CM (default 10 cm) or beyond the sensor's range are reported
+    invalid, so Commercial Mode cannot be triggered by a broken echo line.
+    """
 
     source = "gpio"
 
-    def __init__(self, trigger: int, echo: int, max_distance_m: float = 4.0) -> None:
+    def __init__(self, trigger: int, echo: int, max_distance_m: float = 4.0, min_cm: float = 10.0) -> None:
         try:
             from gpiozero import DistanceSensor  # noqa: PLC0415 - optional platform dependency
         except ImportError as exc:
             raise RuntimeError("gpiozero is not installed on this host") from exc
+        self.min_cm = min_cm
+        self.max_cm = max_distance_m * 100
         self._sensor = DistanceSensor(echo=echo, trigger=trigger, max_distance=max_distance_m)
 
     def read(self) -> PresenceReading:
         distance_m = self._sensor.distance
         distance_cm = None if distance_m is None else round(distance_m * 100, 1)
-        valid = distance_cm is not None and VALID_RANGE_CM[0] <= distance_cm <= VALID_RANGE_CM[1]
-        return PresenceReading(distance_cm, None, valid, self.source, time.time())
+        valid = (
+            distance_cm is not None
+            and VALID_RANGE_CM[0] <= distance_cm <= VALID_RANGE_CM[1]
+            and self.min_cm <= distance_cm <= self.max_cm
+        )
+        return PresenceReading(distance_cm if valid else None, None, valid, self.source, time.time())
 
     def close(self) -> None:
         self._sensor.close()

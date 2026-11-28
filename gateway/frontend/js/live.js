@@ -1,4 +1,4 @@
-﻿/* Lockly live adapter.
+/* Lockly live adapter.
  *
  * Keeps the approved 40-screen prototype exactly as designed and replaces its
  * fixture world with the Gateway API. When /api/config is not reachable the
@@ -231,7 +231,7 @@
           tx: i.tx_id,
           at: i.at * 1000,
           result: mapInspection(i.decision),
-          label: { en: i.item_name || 'Unknown', th: i.item_name || 'à¹„à¸¡à¹ˆà¸—à¸£à¸²à¸š' },
+          label: { en: i.item_name || 'Unknown', th: i.item_name || 'ไม่ทราบ' },
           conf: (i.detections && i.detections[0] && i.detections[0].confidence) || 0,
           ms: i.processing_time_ms,
           source: i.source,
@@ -315,10 +315,10 @@
       return { key: key, name: en + ' / ' + th, status: ok === false ? 'offline' : 'online' };
     }
     var base = [
-      row('gateway', 'Gateway', 'à¹€à¸à¸•à¹€à¸§à¸¢à¹Œ', true),
-      row('esp32', 'ESP32 Node', 'à¹‚à¸«à¸™à¸” ESP32', sensors.nodeOnline),
-      row('mqtt', 'MQTT Broker', 'à¹€à¸šà¸£à¸à¹€à¸à¸­à¸£à¹Œ MQTT', st.mqtt !== false),
-      row('ai', 'AI Service', 'à¸šà¸£à¸´à¸à¸²à¸£ AI', h.ai !== false),
+      row('gateway', 'Gateway', 'เกตเวย์', true),
+      row('esp32', 'ESP32 Node', 'โหนด ESP32', sensors.nodeOnline),
+      row('mqtt', 'MQTT Broker', 'เบรกเกอร์ MQTT', st.mqtt !== false),
+      row('ai', 'AI Service', 'บริการ AI', h.ai !== false),
       row('firebase', 'Firebase RTDB', 'Firebase RTDB', true),
       row('influx', 'InfluxDB', 'InfluxDB', h.telemetry !== false)
     ];
@@ -329,15 +329,15 @@
     var s = LIVE.sensors();
     var L = C.L;
     if (s.weight === null) {
-      return { state: 'stale', val: null, ok: false, note: L('No weight reading from the locker node', 'à¹„à¸¡à¹ˆà¸¡à¸µà¸„à¹ˆà¸²à¸Šà¸±à¹ˆà¸‡à¸ˆà¸²à¸à¹‚à¸«à¸™à¸”à¸•à¸¹à¹‰') };
+      return { state: 'stale', val: null, ok: false, note: L('No weight reading from the locker node', 'ไม่มีค่าชั่งจากโหนดตู้') };
     }
     if (s.weight > (C.cfg().maxKg || 5)) {
-      return { state: 'overload', val: s.weight, ok: false, note: L('Over the weight limit - remove the item', 'à¹€à¸à¸´à¸™à¸™à¹‰à¸³à¸«à¸™à¸±à¸à¸ˆà¸³à¸à¸±à¸” - à¸™à¸³à¸ªà¸´à¹ˆà¸‡à¸‚à¸­à¸‡à¸­à¸­à¸') };
+      return { state: 'overload', val: s.weight, ok: false, note: L('Over the weight limit - remove the item', 'เกินน้ำหนักจำกัด - นำสิ่งของออก') };
     }
     if (s.weight < 0.05) {
-      return { state: 'none', val: s.weight, ok: false, note: L('No item detected - place your item on the scale', 'à¹„à¸¡à¹ˆà¸žà¸šà¸ªà¸´à¹ˆà¸‡à¸‚à¸­à¸‡ - à¸§à¸²à¸‡à¸ªà¸´à¹ˆà¸‡à¸‚à¸­à¸‡à¸šà¸™à¸•à¸²à¸Šà¸±à¹ˆà¸‡') };
+      return { state: 'none', val: s.weight, ok: false, note: L('No item detected - place your item on the scale', 'ไม่พบสิ่งของ - วางสิ่งของบนตาชั่ง') };
     }
-    return { state: 'stable', val: s.weight, ok: true, note: L('Stable - item present', 'à¸™à¸´à¹ˆà¸‡ - à¸¡à¸µà¸ªà¸´à¹ˆà¸‡à¸‚à¸­à¸‡') };
+    return { state: 'stable', val: s.weight, ok: true, note: L('Stable - item present', 'นิ่ง - มีสิ่งของ') };
   };
 
   LIVE.camPreview = function (state) {
@@ -347,7 +347,7 @@
       return '<div class="cam-frame"><img src="/api/kiosk/inspections/' + encodeURIComponent(st.inspectionId) + '/image' + q +
         '" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">' +
         '<span class="chip chip-ok" style="position:absolute;left:14px;top:14px"><span class="dot"></span>' +
-        C.esc(C.L('Photo captured', 'à¸–à¹ˆà¸²à¸¢à¸ à¸²à¸žà¹à¸¥à¹‰à¸§')) + '</span></div>';
+        C.esc(C.L('Photo captured', 'ถ่ายภาพแล้ว')) + '</span></div>';
     }
     return '<div class="cam-frame"><div class="cam-guide"></div>' +
       '<img src="/api/kiosk/camera/stream' + q + '" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">' +
@@ -436,7 +436,7 @@
 
   wrap('ai-continue', function (orig) {
     var S = C.getState();
-    if (S.demo.ai !== 'approved') { C.toast(C.L('Inspection did not pass', 'à¸œà¸¥à¸•à¸£à¸§à¸ˆà¹„à¸¡à¹ˆà¸œà¹ˆà¸²à¸™'), 'err'); return; }
+    if (S.demo.ai !== 'approved') { C.toast(C.L('Inspection did not pass', 'ผลตรวจไม่ผ่าน'), 'err'); return; }
     orig();
   });
 
@@ -460,7 +460,7 @@
 
   wrap('w-confirm', function (orig) {
     if (!st.txId) { orig(); return; }
-    C.toast(C.L('Measuringâ€¦', 'à¸à¸³à¸¥à¸±à¸‡à¸Šà¸±à¹ˆà¸‡â€¦'));
+    C.toast(C.L('Measuring…', 'กำลังชั่ง…'));
     api('/api/kiosk/deposit/' + st.txId + '/measure', { method: 'POST' })
       .then(function (measured) {
         var S = C.getState();
@@ -518,7 +518,7 @@
       })
       .catch(function (err) {
         S.ret.pinTries = (S.ret.pinTries || 0) + 1;
-        S.ret.pinErr = err.status === 429 ? err.message : C.L('Incorrect PIN', 'PIN à¹„à¸¡à¹ˆà¸–à¸¹à¸à¸•à¹‰à¸­à¸‡');
+        S.ret.pinErr = err.status === 429 ? err.message : C.L('Incorrect PIN', 'PIN ไม่ถูกต้อง');
         S.ret.pin = '';
         C.render();
       });
@@ -555,7 +555,7 @@
         C.getState().demo.pay = 'expired';
         C.render();
       } else {
-        C.toast(C.L('Payment not confirmed yet', 'à¸¢à¸±à¸‡à¹„à¸¡à¹ˆà¸¢à¸·à¸™à¸¢à¸±à¸™à¸à¸²à¸£à¸Šà¸³à¸£à¸°à¹€à¸‡à¸´à¸™'), 'err');
+        C.toast(C.L('Payment not confirmed yet', 'ยังไม่ยืนยันการชำระเงิน'), 'err');
       }
     }).catch(toastErr);
   });
@@ -621,13 +621,13 @@
     if (!LIVE.active) { orig(); return; }
     var tx = C.activeTx();
     var sessionId = tx && tx.live && tx.live.payment && tx.live.payment.id;
-    if (!sessionId) { C.toast(C.L('Open the payment QR first', 'à¹€à¸›à¸´à¸” QR à¸Šà¸³à¸£à¸°à¹€à¸‡à¸´à¸™à¸à¹ˆà¸­à¸™'), 'err'); return; }
+    if (!sessionId) { C.toast(C.L('Open the payment QR first', 'เปิด QR ชำระเงินก่อน'), 'err'); return; }
     var S = C.getState();
     S.demo.pay = 'verifying'; C.render();
     api('/api/payment/' + sessionId + '/confirm', { method: 'POST' })
       .then(function () {
         S.demo.pay = 'paid';
-        C.toast(C.L('Payment confirmed - return to the kiosk', 'à¸Šà¸³à¸£à¸°à¹€à¸‡à¸´à¸™à¹à¸¥à¹‰à¸§ - à¸à¸¥à¸±à¸šà¹„à¸›à¸—à¸µà¹ˆà¸•à¸¹à¹‰'));
+        C.toast(C.L('Payment confirmed - return to the kiosk', 'ชำระเงินแล้ว - กลับไปที่ตู้'));
         C.render();
         refreshAll();
       })
@@ -687,7 +687,7 @@
           url: grant.url
         });
         S.modal = null;
-        C.toast(C.L('Share link created - send the PIN separately', 'à¸ªà¸£à¹‰à¸²à¸‡à¸¥à¸´à¸‡à¸à¹Œà¹à¸Šà¸£à¹Œà¹à¸¥à¹‰à¸§ - à¸ªà¹ˆà¸‡ PIN à¹à¸¢à¸à¸•à¹ˆà¸²à¸‡à¸«à¸²à¸'));
+        C.toast(C.L('Share link created - send the PIN separately', 'สร้างลิงก์แชร์แล้ว - ส่ง PIN แยกต่างหาก'));
         C.render();
       })
       .catch(toastErr);
@@ -728,7 +728,7 @@
     api('/api/admin/locker/status', { method: 'POST', json: { status: next } })
       .then(function () {
         C.getState().modal = null;
-        C.toast(C.L('Locker status updated', 'à¸­à¸±à¸›à¹€à¸”à¸•à¸ªà¸–à¸²à¸™à¸°à¸•à¸¹à¹‰à¹à¸¥à¹‰à¸§'));
+        C.toast(C.L('Locker status updated', 'อัปเดตสถานะตู้แล้ว'));
         refreshAdmin();
       })
       .catch(toastErr);
@@ -739,11 +739,38 @@
     var id = typeof val === 'string' ? val : C.getState().admin.incSel;
     api('/api/admin/incidents/' + encodeURIComponent(id) + '/resolve', { method: 'POST' })
       .then(function () {
-        C.toast(C.L('Incident resolved', 'à¸›à¸´à¸”à¹€à¸«à¸•à¸¸à¸à¸²à¸£à¸“à¹Œà¹à¸¥à¹‰à¸§'));
+        C.toast(C.L('Incident resolved', 'ปิดเหตุการณ์แล้ว'));
         refreshAdmin();
       })
       .catch(toastErr);
   });
+
+  function handleEntryLinks() {
+    var params = new URLSearchParams(window.location.search);
+    var token = params.get('t');
+    if (!token) return Promise.resolve();
+    if (window.location.pathname === '/claim') {
+      return api('/api/owner/claim', { method: 'POST', json: { token: token } }).then(function (claim) {
+        st.ownerToken = claim.token;
+        window.localStorage.setItem('lockly-owner-token', claim.token);
+        st.txId = claim.tx.id;
+        C.go('20');
+        return refreshOwner();
+      }).catch(function (err) {
+        toastErr(err);
+        C.go('26');
+      });
+    }
+    if (window.location.pathname === '/shared') {
+      return api('/api/shared/accept', { method: 'POST', json: { token: token } }).then(function (shared) {
+        st.ownerToken = shared.token;
+        window.localStorage.setItem('lockly-owner-token', shared.token);
+        C.go('20');
+        return refreshOwner();
+      }).catch(toastErr);
+    }
+    return Promise.resolve();
+  }
 
   /* ---------------- boot ---------------- */
   function boot() {
@@ -758,6 +785,8 @@
       subscribe();
       refreshKiosk().then(function () {
         return refreshOwner();
+      }).then(function () {
+        return handleEntryLinks();
       }).then(function () {
         return refreshAll();
       });

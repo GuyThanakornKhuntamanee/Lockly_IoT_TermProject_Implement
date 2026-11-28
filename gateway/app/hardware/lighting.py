@@ -124,7 +124,7 @@ class UartLight(LightSensor):
             raw_value: float | None = float(raw)
         except (json.JSONDecodeError, ValueError):
             log.warning("uart light: unparsable line %r", line[:80])
-            raw_value = None
+            return
         level = raw_to_level(raw_value, self.raw_min, self.raw_max, False)
         self._latest = LightReading(raw_value, level, None if level is None else level < 35, self.source, time.time())
 

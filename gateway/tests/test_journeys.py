@@ -111,5 +111,8 @@ def test_claim_is_owner_scoped_and_shares_are_revocable(client, service):
     # shared session must not be able to issue a pickup pass
     shared_token = accepted.json()["token"]
     denied = client.post("/api/owner/pickup-qr", headers={"Authorization": f"Bearer {shared_token}"})
-    assert denied.status_code == 401
+    assert denied.status_code == 403
+    assert denied.json()["error"] == "owner_only"
+    # but a shared session may still view the storage
+    assert client.get("/api/owner/storage", headers={"Authorization": f"Bearer {shared_token}"}).status_code == 200
 
