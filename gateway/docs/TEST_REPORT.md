@@ -38,16 +38,17 @@ from the API (`temp points=48`).
 | Mosquitto (Windows 1884, Pi 1883) | authenticated pub/sub works; wrong password rejected; `node01` publishing to `gateway/01/*` is silently dropped by ACL (verified with a subscriber) |
 | Firebase RTDB `lockly-8e263` | `tools/firebase_check.py` PUT/GET/DELETE 200; transactions written by both the Windows and Pi gateways are visible in the same tree |
 | InfluxDB 2.7.11 (Windows + Pi) | write 204 and Flux query returns the written points; Pi instance initialised with the project token |
-| AI service :8001 | `/health` 200; `/api/v1/inspect` returns the documented body; missing/wrong `x-api-key` → 401; gateway `AiClient` validates the schema and fails closed |
+| AI service :8001 | `/health` 200; missing/wrong `x-api-key` → 401; gateway `AiClient` validates the schema and fails closed |
+| **Gemini (real)** | `book.jpg` → `allow` / `low` at **3.5 s** on the laptop (gateway→AI→Gemini) and **4.7 s** on the Pi; the Pi's first cold call took 19.4 s. Model `gemini-3.5-flash` (2.5-flash is retired, 3.8-flash returned 503). Blurry bench photo correctly returned `uncertain: Image is too blurry` in 2 s — the quality gate works |
 | Camera Module 3 | Pi gateway returns a 100 860-byte JPEG at 1640×1232 via `/api/kiosk/camera/still`; inspection on the Pi used that capture |
 | uhubctl | builds and runs with sudo; reports per-port power switching (`ppps`) on the Pi 5 root hubs |
 
 ## Not measured (and why)
 
-- **Real AI accuracy / FPS / Gemini latency** — no Gemini API key is configured, and the AI service
-  by design returns `uncertain` without vision analysis. The YOLO model runs locally (torch 2.15 +
-  ultralytics 8.4.218 installed on Windows) but the pipeline requires the vision step for a decision.
-  Nothing here claims an accuracy number.
+- **Real AI accuracy** — a working decision path is verified, but no labelled evaluation set was run,
+  so no accuracy number is claimed. One photo (a book) was used to prove the path.
+- **Real item photos from the rig** — the camera points at a desk on the bench; that scene is
+  low-texture and the quality gate rejects it. Needs the item framed in the locker with lighting.
 - **Weight telemetry from the real node** — firmware ships with `HX711_CALIBRATED 0`, so it publishes
   no weight. All weighted tests used the simulator or injected readings.
 - **GPIO ultrasonic readings** — sensor not wired; the adapter reports `valid: false` and the loop

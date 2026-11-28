@@ -3,18 +3,18 @@
 Everything else (repos, workspaces, dependencies, broker, database, tokens, Firebase, Pi services,
 gateway deployment) has already been done by the agent.
 
-## 1. Gemini API key — required for real AI decisions
+## 1. Gemini — configured, one model constraint
 
-The AI service runs and is correctly wired, but its real pipeline needs a vision model:
+Done: the key is in `ai-service/.env` and `~/Lockly/ai-service/.env` (`AI_MODE=real`). Verified with a
+real photo on both hosts: `decision: allow`, `source: ai-service`.
 
-- Create/get a key at <https://aistudio.google.com/apikey>.
-- Put it in **`ai-service/.env`**: `GEMINI_API_KEY=...` (and on the Pi in `~/Lockly/ai-service/.env`).
-- Also set `AI_MODE=real` in that file, and point the gateway at the service (`AI_SERVICE_URL=http://127.0.0.1:8001`).
-- Verify: `curl -H "x-api-key: <AI_SERVICE_API_KEY>" -F image=@sample.jpg http://127.0.0.1:8001/api/v1/inspect`
-  must return `decision: allow|reject|uncertain` with a non-empty `reason` that is not "Mock mode".
+Constraint discovered on this key: `gemini-2.5-flash` is retired for new users, and `gemini-3.8-flash`
+returned 503 "high demand". The working model is **`gemini-3.5-flash`** (`GEMINI_MODEL`). If Google
+retires it, list models and pick another generateContent model — no code change needed.
 
-Until then, deposits use the gateway's explicit simulator (`APP_MODE=mock`), which labels every
-result `source: simulated`. Real mode without a key refuses deposits — by design.
+The AI service's own quality gate rejects images with brightness < 50 or Laplacian variance < 50, so a
+low-texture or dim photo correctly returns `uncertain` ("Image is too blurry"). Frame the item inside
+the locker with the LED lighting on.
 
 ## 2. Load cell calibration (blocking weight confirmation on real hardware)
 

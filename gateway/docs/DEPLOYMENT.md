@@ -107,25 +107,30 @@ curl -s -o /tmp/still.jpg -w '%{http_code} %{size_download}\n' \
   http://127.0.0.1:8000/api/kiosk/camera/still
 ```
 
-## AI service on the Pi (deferred)
+## AI service on the Pi (installed)
 
-Installing the full Python AI stack on the Pi is **not done**: `pip install -r requirements.txt`
-resolves `torch` to the CUDA build and starts pulling ~600 MB NVIDIA wheels, which is wrong for a
-Pi and would fill the 6 GB free disk (the install was stopped and the pip cache purged).
-
-The supported path on Debian 13 arm64, when the Gemini key exists:
+`pip install -r requirements.txt` cannot be used on the Pi: it resolves `torch` to the CUDA build and
+pulls ~600 MB NVIDIA wheels, which is wrong for arm64 and fills the disk. Installed instead:
 
 ```bash
-sudo apt-get install -y python3-torch python3-torchvision python3-opencv
+sudo apt-get install -y python3-torch python3-torchvision python3-opencv   # torch 2.6 CPU
 cd ~/Lockly/ai-service
 python3 -m venv --system-site-packages .venv
-.venv/bin/python -m pip install --no-deps ultralytics fastapi uvicorn python-multipart python-dotenv google-genai
+.venv/bin/python -m pip install fastapi uvicorn python-multipart python-dotenv google-genai
+.venv/bin/python -m pip install --no-deps ultralytics
+.venv/bin/python -m pip install numpy pillow pyyaml requests tqdm psutil py-cpuinfo matplotlib
 ```
 
-Until then the AI service runs on the development laptop. In that case:
-- start it with `--host 0.0.0.0` on the laptop (LAN only, firewall-scoped),
-- set `AI_SERVICE_URL=http://<laptop-lan-ip>:8001` in the Pi `.env`,
-- remember a laptop-AI setup is a demo convenience, not the target deployment.
+Model: `GEMINI_MODEL=gemini-3.5-flash` (2.5-flash is retired for new keys; 3.8-flash returned 503).
+
+Start it before the gateway:
+
+```bash
+cd ~/Lockly/ai-service
+nohup .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 > ~/Lockly/logs-ai.txt 2>&1 &
+```
+
+Then run the gateway with `APP_MODE=real` (this is the deployed mode on the Pi now).
 
 ## Recommended startup order
 

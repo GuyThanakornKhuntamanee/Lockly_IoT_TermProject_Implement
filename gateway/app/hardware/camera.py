@@ -126,6 +126,14 @@ class PiCamera(Camera):
         camera.start()
         self._camera = camera
         time.sleep(0.6)
+        # Camera Module 3 has autofocus; run one full AF cycle and let exposure settle
+        # before the first still, otherwise the first frame is frequently blurry.
+        if hasattr(camera, "autofocus_cycle"):
+            try:
+                camera.autofocus_cycle()
+            except Exception:  # noqa: BLE001 - fixed-focus modules have no AF
+                pass
+        time.sleep(0.4)
 
     def close(self) -> None:
         if self._camera is not None:
@@ -137,6 +145,8 @@ class PiCamera(Camera):
         self.open()
         assert self._camera is not None
         stream = "lores" if size == PREVIEW_SIZE else "main"
+        if stream == "main":
+            self._camera.capture_array("main")  # discard: first frame can be dark/unfocused
         array = self._camera.capture_array(stream)
         if stream == "lores":  # YUV420 -> BGR for JPEG
             frame = cv2.cvtColor(array, cv2.COLOR_YUV2BGR_I420)

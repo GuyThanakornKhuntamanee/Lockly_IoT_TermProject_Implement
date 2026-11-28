@@ -18,7 +18,7 @@ telemetry.
 | Gateway (FastAPI + static UI + SSE) | Windows (dev) / Pi 5 | 8000 | running |
 | MQTT broker (Mosquitto) | Windows (1884) / Pi (1883) | 1883/1884 | running |
 | InfluxDB 2.7.11 (native, no Docker) | Windows / Pi | 8086 | running |
-| AI service (FastAPI + YOLO + Gemini) | Windows | 8001 | mock mode until a Gemini key is configured |
+| AI service (FastAPI + YOLO + Gemini) | Windows / Pi 5 | 8001 | real mode, Gemini `gemini-3.5-flash` |
 | Node simulator (real firmware contract) | Windows | 8099 control | running |
 | ESP32 #1 locker node | hardware | MQTT | firmware in `references/esp32-smartlock` |
 | ESP32 #2 light bridge | hardware | UART | firmware in `gateway/firmware/light_bridge` |
