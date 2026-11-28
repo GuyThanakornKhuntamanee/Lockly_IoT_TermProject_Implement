@@ -1,0 +1,141 @@
+/* Lockly design tokens — source of truth: DESIGN.md §2–3, §9.
+   Every color, size, radius and motion value lives here; screens never hard-code. */
+
+:root {
+  --font: 'Plus Jakarta Sans', 'IBM Plex Sans Thai', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* spacing — 4/8 grid */
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 24px; --sp-6: 32px; --sp-7: 48px; --sp-8: 64px; --sp-9: 96px;
+
+  /* radii */
+  --r-1: 8px; --r-2: 12px; --r-3: 16px; --r-4: 24px; --r-pill: 999px;
+
+  /* type scale (1.25), 7 roles max */
+  --fs-display: clamp(36px, 5vw, 56px);
+  --fs-h1: clamp(26px, 3.2vw, 36px);
+  --fs-h2: 26px;
+  --fs-h3: 20px;
+  --fs-body: 16px;
+  --fs-small: 14px;
+  --fs-caption: 12px;
+  --lh-tight: 1.15;
+  --lh-head: 1.25;
+  --lh-body: 1.6;
+
+  /* motion tokens — standard intensity (transitions + list entrances) */
+  --t-press: 100ms;
+  --t-hover: 180ms;
+  --t-dialog: 280ms;
+  --t-reveal: 480ms;
+  --t-illustrative: 1200ms;
+  --t-ambient: 6000ms;
+  --ease-out: cubic-bezier(.22, .61, .36, 1);
+  --ease-in: cubic-bezier(.55, .06, .68, .19);
+
+  /* QR stays scannable in both themes */
+  --qr-bg: #FFFFFF;
+  --qr-fg: #0F172A;
+
+  --focus-w: 3px;
+}
+
+/* ---------- light theme (default) ---------- */
+:root, [data-theme='light'] {
+  --brand: #0D9488;
+  --brand-ink: #0F766E;
+  --cta: #0F766E;
+  --cta-hover: #115E59;
+  --on-cta: #FFFFFF;
+  --cyan: #06B6D4;
+  --cyan-ink: #0E7490;
+  --deep: #134E4A;
+
+  --canvas: #F8FAFC;
+  --surface: #FFFFFF;
+  --well: #F1F5F9;
+  --soft: #E9F9F6;
+  --soft-2: #CCFBF1;
+
+  --text: #0F172A;
+  --text-2: #475569;
+  --text-3: #64748B;
+  --border: #E2E8F0;
+  --border-2: #CBD5E1;
+
+  --ok: #15803D;        --ok-soft: #DCFCE7;   --ok-line: #86EFAC;
+  --warn: #92400E;      --warn-strong: #D97706; --warn-soft: #FEF3C7; --warn-line: #FCD34D;
+  --danger: #B91C1C;     --danger-strong: #DC2626; --danger-soft: #FEE2E2; --danger-line: #FCA5A5;
+  --info: #0E7490;       --info-soft: #CFFAFE;  --info-line: #67E8F9;
+
+  --focus: #0D9488;
+  --scrim: rgba(15, 23, 42, .45);
+  --grid-line: #E2E8F0;
+  --axis-ink: #64748B;
+
+  /* validated categorical chart palette (light, all-pairs PASS) */
+  --chart-1: #0D9488;
+  --chart-2: #D97706;
+  --chart-3: #6366F1;
+  --chart-4: #E11D48;
+  --chart-neutral: #94A3B8;
+
+  --sh-1: 0 1px 2px rgba(15, 23, 42, .05), 0 6px 16px rgba(15, 23, 42, .06);
+  --sh-2: 0 2px 4px rgba(15, 23, 42, .06), 0 16px 40px rgba(15, 23, 42, .10);
+  --grad-brand: linear-gradient(135deg, #0D9488 0%, #06B6D4 100%);
+}
+
+/* ---------- dark theme ---------- */
+[data-theme='dark'] {
+  --brand: #2DD4BF;
+  --brand-ink: #2DD4BF;
+  --cta: #0F766E;
+  --cta-hover: #0D9488;
+  --on-cta: #FFFFFF;
+  --cyan: #22D3EE;
+  --cyan-ink: #22D3EE;
+  --deep: #134E4A;
+
+  --canvas: #0F172A;
+  --surface: #1E293B;
+  --well: #162033;
+  --soft: #153330;
+  --soft-2: #0F2B29;
+
+  --text: #F8FAFC;
+  --text-2: #CBD5E1;
+  --text-3: #94A3B8;
+  --border: #334155;
+  --border-2: #475569;
+
+  --ok: #4ADE80;        --ok-soft: #052E16;   --ok-line: #166534;
+  --warn: #FBBF24;      --warn-strong: #FBBF24; --warn-soft: #3F2E0A; --warn-line: #854D0E;
+  --danger: #F87171;    --danger-strong: #F87171; --danger-soft: #450A0A; --danger-line: #7F1D1D;
+  --info: #22D3EE;      --info-soft: #083344;  --info-line: #155E75;
+
+  --focus: #2DD4BF;
+  --scrim: rgba(2, 6, 23, .6);
+  --grid-line: #334155;
+  --axis-ink: #94A3B8;
+
+  /* validated categorical chart palette (dark on #1E293B, PASS) */
+  --chart-1: #0D9488;
+  --chart-2: #D97706;
+  --chart-3: #818CF8;
+  --chart-4: #E11D48;
+  --chart-neutral: #64748B;
+
+  --sh-1: 0 1px 2px rgba(0, 0, 0, .4), 0 6px 16px rgba(0, 0, 0, .35);
+  --sh-2: 0 2px 4px rgba(0, 0, 0, .45), 0 16px 40px rgba(0, 0, 0, .5);
+  --grad-brand: linear-gradient(135deg, #0D9488 0%, #0891B2 100%);
+}
+
+/* sequential ramp (one hue, light → dark) for magnitude marks */
+:root {
+  --seq-1: #CCFBF1; --seq-2: #99F6E4; --seq-3: #5EEAD4; --seq-4: #2DD4BF;
+  --seq-5: #14B8A6; --seq-6: #0D9488; --seq-7: #0F766E; --seq-8: #134E4A;
+}
+[data-theme='dark'] {
+  --seq-1: #134E4A; --seq-2: #0F766E; --seq-3: #0D9488; --seq-4: #14B8A6;
+  --seq-5: #2DD4BF; --seq-6: #5EEAD4; --seq-7: #99F6E4; --seq-8: #CCFBF1;
+}

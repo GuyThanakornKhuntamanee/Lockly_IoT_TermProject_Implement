@@ -1,0 +1,19 @@
+# Topic ACL. Users are the only accounts on this broker.
+user gateway
+topic write locker/01/command
+topic read locker/01/weight
+topic read locker/01/temperature
+topic read locker/01/motion
+topic read locker/01/status
+topic read locker/01/alert
+topic read locker/01/ack
+topic readwrite gateway/01/#
+
+user node01
+topic write locker/01/weight
+topic write locker/01/temperature
+topic write locker/01/motion
+topic write locker/01/status
+topic write locker/01/alert
+topic write locker/01/ack
+topic read locker/01/command

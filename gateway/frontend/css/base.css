@@ -1,0 +1,82 @@
+/* Lockly base — reset, typography, focus, motion policy, shared utilities. */
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text);
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+img, svg { display: block; max-width: 100%; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: none; padding: 0; }
+a { color: var(--brand-ink); }
+h1, h2, h3, h4, p, ul, ol, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+table { border-collapse: collapse; width: 100%; }
+::selection { background: var(--soft-2); color: var(--text); }
+
+/* Thai runs get roomier leading and no negative tracking */
+html[lang='th'] body { line-height: 1.7; }
+html[lang='th'] h1, html[lang='th'] h2, html[lang='th'] h3 { letter-spacing: 0; }
+
+/* headings — display tracking is Latin-only */
+.h-display { font-size: var(--fs-display); line-height: var(--lh-tight); font-weight: 700; letter-spacing: -.02em; }
+.h1 { font-size: var(--fs-h1); line-height: var(--lh-head); font-weight: 700; letter-spacing: -.01em; }
+.h2 { font-size: var(--fs-h2); line-height: var(--lh-head); font-weight: 600; letter-spacing: -.01em; }
+.h3 { font-size: var(--fs-h3); line-height: 1.3; font-weight: 600; }
+.lead { font-size: 18px; color: var(--text-2); line-height: 1.55; }
+.small { font-size: var(--fs-small); color: var(--text-2); }
+.caption { font-size: var(--fs-caption); color: var(--text-3); letter-spacing: .02em; }
+.muted { color: var(--text-3); }
+.strong { font-weight: 600; }
+.num { font-variant-numeric: tabular-nums; }
+.nowrap { white-space: nowrap; }
+.caps { text-transform: uppercase; letter-spacing: .08em; font-size: var(--fs-caption); font-weight: 600; }
+.center { text-align: center; }
+.grow { flex: 1 1 auto; min-width: 0; }
+
+/* accessible helpers */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-1);
+}
+[tabindex]:focus-visible { outline-offset: 3px; }
+
+/* status text/icon pairs — never color alone */
+.t-ok    { color: var(--ok); }
+.t-warn  { color: var(--warn); }
+.t-danger{ color: var(--danger); }
+.t-info  { color: var(--info); }
+
+/* motion policy */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+body[data-anim='paused'] *, body[data-anim='paused'] *::before, body[data-anim='paused'] *::after {
+  animation-play-state: paused !important;
+}
+body[data-anim='off'] *, body[data-anim='off'] *::before, body[data-anim='off'] *::after {
+  animation: none !important;
+}
+
+/* scrollbars — subtle */
+* { scrollbar-width: thin; scrollbar-color: var(--border-2) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: var(--r-pill); }
+*::-webkit-scrollbar-track { background: transparent; }
