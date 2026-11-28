@@ -198,6 +198,9 @@
 
   function refreshKiosk() {
     return api('/api/kiosk/state').then(function (snap) {
+      var signature = JSON.stringify([snap.locker, snap.tx]);
+      var changed = signature !== st.kioskSignature;
+      st.kioskSignature = signature;
       applySnapshot(snap);
       if (snap.tx) st.txId = snap.tx.id;
       st.tx = snap.tx;
@@ -209,7 +212,7 @@
         }
         upsertTx({ id: snap.tx.id, storage: mapStorage(snap.tx.status) });
       }
-      C.render();
+      if (changed) C.render();
       return snap;
     });
   }
@@ -267,6 +270,19 @@
 
   /* ---------------- SSE ---------------- */
   var lastSensorRender = 0;
+  // Screens that actually display sensor values. Every other screen must not be
+  // re-rendered by telemetry: a full render re-creates the camera <img> (stream
+  // reconnect) and resets transient UI, which looked like constant flicker.
+  var SENSOR_SCREENS = { '08': 1, '09': 1, '15': 1, '21': 1, '31': 1, '33': 1 };
+
+  function renderForSensors() {
+    var S = C.getState();
+    var active = document.activeElement;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+    if (!SENSOR_SCREENS[S.screen]) return;
+    C.render();
+  }
+
   function subscribe() {
     var url = '/api/events?scope=kiosk&token=' + encodeURIComponent(st.config.kiosk_token);
     var source = new EventSource(url);
@@ -275,7 +291,11 @@
       try { event = JSON.parse(msg.data); } catch (e) { return; }
       if (event.type === 'sensors') {
         st.sensors = event.data;
-        if (Date.now() - lastSensorRender > 900) { lastSensorRender = Date.now(); C.render(); }
+        // At most one telemetry-driven render per 5 s, and only on data screens.
+        if (Date.now() - lastSensorRender > 5000) {
+          lastSensorRender = Date.now();
+          renderForSensors();
+        }
         return;
       }
       if (event.type === 'locker.updated' || event.type === 'tx.updated' || event.type === 'pay') {
@@ -826,18 +846,36 @@
   }
 
   /* ---------------- prototype scaffolding ---------------- */
+  /* Live pages must never fall back to the fixture world: an empty state is the
+     truth until the API answers. */
+  function clearFixtureWorld() {
+    var S = C.getState();
+    var db = S.db || (S.db = {});
+    db.tx = [];
+    db.inspections = [];
+    db.incidents = [];
+    db.grants = [];
+    db.cases = [];
+    db.audit = [];
+    db.events = [];
+    db.lockers = { '01': { id: '01', installed: true, status: 'unavailable' } };
+    C.render();
+  }
+
   function hideScaffolding() {
     document.documentElement.classList.add('lockly-live');
     var style = document.createElement('style');
     style.textContent =
       '.lockly-live #nav-fab,.lockly-live .nav-panel,.lockly-live #demo-fab,' +
       '.lockly-live .demo-panel,.lockly-live .proto-bar,.lockly-live [data-act^="demo-"]' +
-      '{display:none!important}';
+      '{display:none!important}' +
+      /* A live page re-renders when data changes; replaying the entrance animation
+         on every render reads as flicker. Keep motion for navigation only. */
+      '.lockly-live .reveal{animation:none!important}';
     document.head.appendChild(style);
   }
 
-  function blockPage(title, detail) {
-    document.documentElement.classList.add('lockly-blocked');
+  function blockPage(title, detail) {    document.documentElement.classList.add('lockly-blocked');
     document.body.innerHTML =
       '<div style="min-height:100vh;display:grid;place-items:center;padding:32px;' +
       'font-family:\'IBM Plex Sans Thai\',system-ui,sans-serif;background:#0B3B39;color:#F8FAFC;text-align:center">' +
@@ -849,6 +887,13 @@
   }
 
   /* ---------------- boot ---------------- */
+  function waitForState(done, tries) {
+    tries = tries || 0;
+    if (C.getState()) return done();
+    if (tries > 80) return;
+    window.setTimeout(function () { waitForState(done, tries + 1); }, 50);
+  }
+
   function boot() {
     // Only a Gateway-served page carries this marker; the static prototype must
     // never probe for an API (that would log a 404 and change prototype behaviour).
@@ -882,26 +927,28 @@
       }
       LIVE.active = true;
       LIVE.config = st.config = config;
+      waitForState(function () {
       hideScaffolding();
+      clearFixtureWorld();
       st.ownerToken = window.localStorage.getItem('lockly-owner-token');
       api('/api/admin/session').then(function (s) {
         if (s && s.authenticated) {
           st.admin = true;
           C.getState().admin.authed = true;
-          refreshAdmin();
+          if (!kioskPage) refreshAdmin();
         }
       }).catch(function () {});
-      if (config.kiosk_token) {
+      if (kioskPage && config.kiosk_token) {
         subscribe();
-      } else {
-        refreshOwner();
-      }
-      if (config.kiosk_token) {
         refreshKiosk()
           .then(refreshOwner)
           .then(handleEntryLinks)
           .then(refreshAll);
+      } else if (kioskPage) {
+        handleEntryLinks();
       } else {
+        // Mobile / admin: never touch the kiosk stream or kiosk state, so those
+        // pages do not re-render on locker telemetry.
         refreshOwner().then(handleEntryLinks);
       }
       window.setInterval(function () {
@@ -910,6 +957,7 @@
           st.mqtt = h.services.mqtt;
         }).catch(function () {});
       }, 15000);
+      });
     }).catch(function (err) {
       if (window.LOCKLY_LIVE_BOOT) {
         blockPage(

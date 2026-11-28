@@ -100,7 +100,7 @@ async function main() {
   const setWeight = kg => fetch(NODE + '/weight', { method: 'POST', body: JSON.stringify({ kg }) });
 
   await fetch(BASE + '/api/dev/reset', { method: 'POST' });
-  await send('Page.navigate', { url: BASE + '/' });
+  await send('Page.navigate', { url: BASE + '/kiosk' });
   await sleep(2500);
 
   check('live adapter active', await until('window.LocklyLive && window.LocklyLive.active', 8000, 'live adapter active'));

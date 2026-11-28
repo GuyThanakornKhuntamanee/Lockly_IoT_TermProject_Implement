@@ -28,6 +28,9 @@ cd gateway\frontend; node tests/e2e.cjs
 # live journey against a running stack (gateway :8000, simulator :8099)
 cd ..\..; node tools\live_check.cjs
 
+# UI stability: full re-renders must stay ~0 when idle (no flicker)
+node tools\flicker_check.cjs http://127.0.0.1:8000/kiosk
+
 # API-only journey
 gateway\.venv\Scripts\python tools\journey.py
 ```
