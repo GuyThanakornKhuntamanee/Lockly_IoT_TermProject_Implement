@@ -1,0 +1,783 @@
+﻿/* Lockly live adapter.
+ *
+ * Keeps the approved 40-screen prototype exactly as designed and replaces its
+ * fixture world with the Gateway API. When /api/config is not reachable the
+ * prototype keeps working unchanged (static demo mode).
+ *
+ * Ground rules:
+ * - The server is authoritative. Nothing here fabricates a success that the
+ *   Gateway did not return.
+ * - Mock/simulated values stay labelled: the UI keeps showing the sensor
+ *   source returned by the API.
+ */
+(function () {
+  'use strict';
+
+  var C = window.LocklyCore;
+  var acts = window.LocklyActs || {};
+  if (!C) return;
+
+  var LIVE = window.LocklyLive = {
+    active: false,
+    config: null,
+    now: function () { return Date.now(); }
+  };
+
+  var st = {
+    txId: null,
+    tx: null,
+    inspectionId: null,
+    claimToken: null,
+    claimUrl: null,
+    paymentId: null,
+    checkoutUrl: null,
+    ownerToken: null,
+    pickupUrl: null,
+    admin: false,
+    sensors: null,
+    health: null,
+    serverTx: [],
+    paymentId: null,
+    timer: null
+  };
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = opts.headers || {};
+    if (st.config && st.config.kiosk_token) headers['x-kiosk-token'] = st.config.kiosk_token;
+    if (st.ownerToken) headers['Authorization'] = 'Bearer ' + st.ownerToken;
+    if (opts.json !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(opts.json);
+    }
+    return fetch(path, {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body,
+      credentials: 'same-origin'
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = { detail: text }; }
+        if (!res.ok) {
+          var err = new Error((data && (data.detail || data.error)) || ('HTTP ' + res.status));
+          err.status = res.status;
+          err.body = data;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function toastErr(err) {
+    var msg = (err && err.message) || 'Request failed';
+    C.toast(msg, 'err');
+  }
+
+  var ITEM_KEYS = { backpack: 'backpack', 'laptop sleeve': 'sleeve', sleeve: 'sleeve', 'gym bag': 'gym', documents: 'docs', docs: 'docs', groceries: 'grocery', grocery: 'grocery', 'motorcycle helmet': 'helmet', helmet: 'helmet', raincoat: 'coat', coat: 'coat', phone: 'phone' };
+
+  function itemKey(name) {
+    if (!name) return 'backpack';
+    return ITEM_KEYS[String(name).toLowerCase()] || 'backpack';
+  }
+
+  function mapStorage(status) {
+    if (status === 'completed') return 'completed';
+    if (status === 'cancelled') return 'cancelled';
+    if (status === 'recovery_required') return 'exception';
+    if (status === 'active' || /^retrieval_|^payment_|^paid$|awaiting_removal/.test(status)) return 'active';
+    return 'pending';
+  }
+
+  function mapInspection(decision) {
+    if (decision === 'allow') return 'approved';
+    if (decision === 'reject') return 'rejected';
+    if (decision === 'uncertain') return 'inconclusive';
+    return 'pending';
+  }
+
+  function mapTx(t) {
+    var item = t.item || {};
+    var payment = t.payment || {};
+    var receipt = t.receipt || {};
+    var depositMs = (t.deposit_at || t.created_at || 0) * 1000;
+    var endMs = t.completed_at ? t.completed_at * 1000 : null;
+    var fee = receipt.amount_satang !== undefined ? {
+      base: receipt.base_fee_satang / 100,
+      rate: receipt.rate_satang_per_kg_hour / 100,
+      kg: receipt.weight_kg,
+      hours: Math.round((receipt.billable_minutes / 60) * 100) / 100,
+      total: receipt.amount_satang / 100
+    } : null;
+    return {
+      id: t.id,
+      locker: '01',
+      item: itemKey(item.name),
+      itemLabel: item.name || null,
+      weight: item.weight_kg || 0,
+      depositedAt: depositMs,
+      retrievedAt: endMs,
+      billingEnd: endMs,
+      fee: fee,
+      storage: mapStorage(t.status),
+      payment: payment.status === 'paid' ? 'paid' : (payment.status === 'pending' ? 'pending' : (payment.status === 'expired' ? 'expired' : 'unpaid')),
+      paidAt: payment.paid_at ? payment.paid_at * 1000 : null,
+      inspection: mapInspection(item.ai && item.ai.decision),
+      claim: t.owner && t.owner.claimed_at ? 'claimed' : 'pending',
+      access: t.owner && t.owner.claimed_at ? 'claimed' : 'closed',
+      pin: null,
+      recoveryCode: null,
+      pickup: t.status === 'active' ? 'live' : null,
+      claimTok: t.id === st.txId && st.claimToken ? st.claimToken : null,
+      day: 0,
+      events: (t.events || []).map(function (e) {
+        return { at: e.at * 1000, kind: e.type, msg: e.detail || e.type };
+      }),
+      note: null,
+      live: t
+    };
+  }
+
+  function applySnapshot(snapshot) {
+    var S = C.getState();
+    var db = S.db || (S.db = {});
+    db.cfg = db.cfg || {};
+    if (snapshot.pricing) {
+      db.cfg.base = snapshot.pricing.base_fee_satang / 100;
+      db.cfg.rate = snapshot.pricing.rate_satang_per_kg_hour / 100;
+      db.cfg.maxKg = snapshot.pricing.max_weight_kg;
+    }
+    if (snapshot.locker) {
+      var status = snapshot.locker.status;
+      db.lockers = db.lockers || {};
+      db.lockers['01'] = {
+        id: '01',
+        installed: true,
+        status: status === 'available' ? 'available'
+          : status === 'maintenance' ? 'maintenance'
+            : status === 'recovery_required' ? 'unavailable'
+              : 'occupied',
+        activeTx: snapshot.locker.active_tx || null
+      };
+    }
+    if (snapshot.sensors) {
+      st.sensors = snapshot.sensors;
+      if (snapshot.sensors.node) st.node = snapshot.sensors.node;
+    }
+    db.inspections = db.inspections || [];
+    db.incidents = db.incidents || [];
+    db.grants = db.grants || [];
+    db.cases = db.cases || [];
+    db.audit = db.audit || [];
+    db.events = db.events || [];
+  }
+
+  function hydrateTransactions(list) {
+    var S = C.getState();
+    st.serverTx = list || st.serverTx;
+    S.db.tx = (st.serverTx || []).map(mapTx);
+    C.render();
+  }
+
+  function upsertTx(record) {
+    var S = C.getState();
+    var list = (S.db.tx || (S.db.tx = [])).slice();
+    var index = -1;
+    for (var i = 0; i < list.length; i++) { if (list[i].id === record.id) { index = i; break; } }
+    if (index >= 0) list[index] = Object.assign({}, list[index], record);
+    else list.unshift(record);
+    var seen = {};
+    S.db.tx = list.filter(function (t) {
+      if (seen[t.id]) return false;
+      seen[t.id] = true;
+      return true;
+    });
+    return record.id;
+  }
+
+  function refreshKiosk() {
+    return api('/api/kiosk/state').then(function (snap) {
+      applySnapshot(snap);
+      if (snap.tx) st.txId = snap.tx.id;
+      st.tx = snap.tx;
+      var S = C.getState();
+      if (snap.tx) {
+        var existing = (S.db.tx || []).filter(function (t) { return t.id === snap.tx.id; });
+        if (!existing.length) {
+          upsertTx(mapTx({ id: snap.tx.id, status: snap.tx.status, created_at: snap.tx.created_at, flow: snap.tx.flow }));
+        }
+        upsertTx({ id: snap.tx.id, storage: mapStorage(snap.tx.status) });
+      }
+      C.render();
+      return snap;
+    });
+  }
+
+  function refreshAdmin() {
+    if (!st.admin) return Promise.resolve();
+    return Promise.all([
+      api('/api/admin/overview'),
+      api('/api/admin/transactions'),
+      api('/api/admin/inspections'),
+      api('/api/admin/incidents')
+    ]).then(function (out) {
+      var S = C.getState();
+      applySnapshot({ locker: out[0].locker, sensors: out[0].sensors, pricing: null });
+      st.health = out[0].services;
+      S.db.inspections = out[2].map(function (i) {
+        return {
+          id: i.id,
+          tx: i.tx_id,
+          at: i.at * 1000,
+          result: mapInspection(i.decision),
+          label: { en: i.item_name || 'Unknown', th: i.item_name || 'à¹„à¸¡à¹ˆà¸—à¸£à¸²à¸š' },
+          conf: (i.detections && i.detections[0] && i.detections[0].confidence) || 0,
+          ms: i.processing_time_ms,
+          source: i.source,
+          reason: i.reason
+        };
+      });
+      S.db.incidents = out[3].map(function (i) {
+        return {
+          id: i.id,
+          severity: i.severity === 'high' || i.severity === 'critical' ? 'critical' : (i.severity === 'medium' ? 'warning' : 'info'),
+          status: i.resolved_at ? 'resolved' : 'open',
+          kind: { en: i.kind, th: i.kind },
+          detail: { en: i.detail, th: i.detail },
+          at: i.at * 1000,
+          resolvedAt: i.resolved_at ? i.resolved_at * 1000 : null,
+          vibration: i.kind === 'command_unconfirmed'
+        };
+      });
+      hydrateTransactions(out[1]);
+    }).catch(function (err) {
+      if (err.status === 401) { st.admin = false; }
+    });
+  }
+
+  function refreshAll() {
+    return refreshKiosk().then(refreshAdmin).catch(function () {});
+  }
+
+  /* ---------------- SSE ---------------- */
+  var lastSensorRender = 0;
+  function subscribe() {
+    var url = '/api/events?scope=kiosk&token=' + encodeURIComponent(st.config.kiosk_token);
+    var source = new EventSource(url);
+    source.onmessage = function (msg) {
+      var event;
+      try { event = JSON.parse(msg.data); } catch (e) { return; }
+      if (event.type === 'sensors') {
+        st.sensors = event.data;
+        if (Date.now() - lastSensorRender > 900) { lastSensorRender = Date.now(); C.render(); }
+        return;
+      }
+      if (event.type === 'locker.updated' || event.type === 'tx.updated' || event.type === 'pay') {
+        window.clearTimeout(st.timer);
+        st.timer = window.setTimeout(refreshAll, 300);
+      }
+      if (event.type === 'presence.updated') { C.render(); }
+    };
+    source.onerror = function () { /* EventSource retries on its own */ };
+  }
+
+  /* ---------------- read-side hooks ---------------- */
+  LIVE.sensors = function () {
+    var s = st.sensors || {};
+    var weight = s.weight && !s.weight.stale ? s.weight.value : null;
+    var temp = s.temperature && !s.temperature.stale ? s.temperature.value : null;
+    var presence = s.presence && !s.presence.stale ? s.presence.value : null;
+    var light = s.light && !s.light.stale ? s.light.value : null;
+    var node = s.node || st.node || {};
+    var weights = st.weightSeries = (st.weightSeries || []).slice(-10);
+    if (weight !== null) weights.push(weight);
+    return {
+      weight: weight,
+      temp: temp,
+      ultra: presence ? (presence.confirmed ? 'Person present' : 'No person') : null,
+      imu: s.motion && !s.motion.stale ? (s.motion.value.vibration_score < 0.5 ? 'Normal' : 'Vibration') : null,
+      light: light && light.level !== null ? light.level : null,
+      lowLight: light ? light.low_light : null,
+      nodeOnline: !!node.online,
+      lockState: node.lock_state || 'unknown',
+      fresh: weight === null ? 'offline' : 'fresh',
+      source: weight && s.weight ? s.weight.source : null,
+      at: Date.now(),
+      series: weights
+    };
+  };
+
+  LIVE.servicesHealth = function () {
+    var h = st.health || {};
+    var sensors = LIVE.sensors();
+    function row(key, en, th, ok) {
+      return { key: key, name: en + ' / ' + th, status: ok === false ? 'offline' : 'online' };
+    }
+    var base = [
+      row('gateway', 'Gateway', 'à¹€à¸à¸•à¹€à¸§à¸¢à¹Œ', true),
+      row('esp32', 'ESP32 Node', 'à¹‚à¸«à¸™à¸” ESP32', sensors.nodeOnline),
+      row('mqtt', 'MQTT Broker', 'à¹€à¸šà¸£à¸à¹€à¸à¸­à¸£à¹Œ MQTT', st.mqtt !== false),
+      row('ai', 'AI Service', 'à¸šà¸£à¸´à¸à¸²à¸£ AI', h.ai !== false),
+      row('firebase', 'Firebase RTDB', 'Firebase RTDB', true),
+      row('influx', 'InfluxDB', 'InfluxDB', h.telemetry !== false)
+    ];
+    return base;
+  };
+
+  LIVE.weightInfo = function () {
+    var s = LIVE.sensors();
+    var L = C.L;
+    if (s.weight === null) {
+      return { state: 'stale', val: null, ok: false, note: L('No weight reading from the locker node', 'à¹„à¸¡à¹ˆà¸¡à¸µà¸„à¹ˆà¸²à¸Šà¸±à¹ˆà¸‡à¸ˆà¸²à¸à¹‚à¸«à¸™à¸”à¸•à¸¹à¹‰') };
+    }
+    if (s.weight > (C.cfg().maxKg || 5)) {
+      return { state: 'overload', val: s.weight, ok: false, note: L('Over the weight limit - remove the item', 'à¹€à¸à¸´à¸™à¸™à¹‰à¸³à¸«à¸™à¸±à¸à¸ˆà¸³à¸à¸±à¸” - à¸™à¸³à¸ªà¸´à¹ˆà¸‡à¸‚à¸­à¸‡à¸­à¸­à¸') };
+    }
+    if (s.weight < 0.05) {
+      return { state: 'none', val: s.weight, ok: false, note: L('No item detected - place your item on the scale', 'à¹„à¸¡à¹ˆà¸žà¸šà¸ªà¸´à¹ˆà¸‡à¸‚à¸­à¸‡ - à¸§à¸²à¸‡à¸ªà¸´à¹ˆà¸‡à¸‚à¸­à¸‡à¸šà¸™à¸•à¸²à¸Šà¸±à¹ˆà¸‡') };
+    }
+    return { state: 'stable', val: s.weight, ok: true, note: L('Stable - item present', 'à¸™à¸´à¹ˆà¸‡ - à¸¡à¸µà¸ªà¸´à¹ˆà¸‡à¸‚à¸­à¸‡') };
+  };
+
+  LIVE.camPreview = function (state) {
+    if (!LIVE.active) return null;
+    var q = '?token=' + encodeURIComponent(st.config.kiosk_token);
+    if (state === 'captured' && st.inspectionId) {
+      return '<div class="cam-frame"><img src="/api/kiosk/inspections/' + encodeURIComponent(st.inspectionId) + '/image' + q +
+        '" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">' +
+        '<span class="chip chip-ok" style="position:absolute;left:14px;top:14px"><span class="dot"></span>' +
+        C.esc(C.L('Photo captured', 'à¸–à¹ˆà¸²à¸¢à¸ à¸²à¸žà¹à¸¥à¹‰à¸§')) + '</span></div>';
+    }
+    return '<div class="cam-frame"><div class="cam-guide"></div>' +
+      '<img src="/api/kiosk/camera/stream' + q + '" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">' +
+      (state === 'counting' ? '<div class="cam-count">' + (C.getState().dep.capN || 1) + '</div>' : '') +
+      (state === 'counting' && C.getState().dep.capN === 1 ? '<div class="cam-flash"></div>' : '') + '</div>';
+  };
+
+  LIVE.claimUrl = function (tx) {
+    if (!LIVE.active) return null;
+    if (st.claimUrl) return st.claimUrl;
+    if (st.claimToken) return st.config.public_base_url + '/claim?t=' + st.claimToken;
+    if (tx && tx.claimTok) return st.config.public_base_url + '/claim?t=' + tx.claimTok;
+    return st.config.public_base_url + '/claim';
+  };
+
+  LIVE.paymentSession = function () { return st.paymentId; };
+
+  LIVE.txId = function () { return st.txId; };
+
+  LIVE.pickupUrl = function (fallback) {
+    return LIVE.active && st.pickupUrl ? st.pickupUrl : fallback;
+  };
+
+  /* ---------------- action wrappers ---------------- */
+  function wrap(name, handler) {
+    var orig = acts[name];
+    acts[name] = function (val) {
+      // Static prototype mode: behave exactly as the original prototype.
+      if (!LIVE.active) return typeof orig === 'function' ? orig.call(this, val) : undefined;
+      return handler.call(this, orig, val);
+    };
+  }
+
+  function busy(kind) {
+    C.getState().toast = { msg: kind, kind: 'info', at: Date.now() };
+  }
+
+  wrap('dep-sel-confirm', function (orig) {
+    api('/api/kiosk/deposit', { method: 'POST' }).then(function (tx) {
+      st.txId = tx.id;
+      st.inspectionId = null;
+      st.claimToken = null;
+      st.claimUrl = null;
+      st.paymentId = null;
+      refreshKiosk();
+      orig();
+    }).catch(function (err) {
+      var S = C.getState();
+      S.dep.race = true; S.dep.sel = null;
+      toastErr(err);
+      C.render();
+    });
+  });
+
+  wrap('cam-capture', function (orig) {
+    orig();
+    if (!st.txId) return;
+    api('/api/kiosk/deposit/' + st.txId + '/capture', { method: 'POST' }).then(function (prep) {
+      st.capturePrep = prep;
+    }).catch(function () { /* capture still allowed; lighting is advisory */ });
+  });
+
+  wrap('cam-use', function (orig) {
+    if (!st.txId) { orig(); return; }
+    var S = C.getState();
+    S.dep.ai = 'pending';
+    C.go('06');
+    api('/api/kiosk/deposit/' + st.txId + '/inspection?flash_ack=true', { method: 'POST' })
+      .then(function (result) {
+        var s = C.getState();
+        st.inspectionId = result.id;
+        s.demo.ai = mapInspection(result.decision) === 'approved' ? 'approved'
+          : mapInspection(result.decision) === 'rejected' ? 'rejected' : 'inconclusive';
+        s.dep.ai = result.source === 'unavailable' ? 'error' : 'result';
+        s.dep.aiDetail = result;
+        C.render();
+        refreshKiosk();
+      })
+      .catch(function (err) {
+        var s = C.getState();
+        s.dep.ai = 'error';
+        s.dep.aiError = err.message;
+        C.render();
+      });
+  });
+
+  wrap('ai-continue', function (orig) {
+    var S = C.getState();
+    if (S.demo.ai !== 'approved') { C.toast(C.L('Inspection did not pass', 'à¸œà¸¥à¸•à¸£à¸§à¸ˆà¹„à¸¡à¹ˆà¸œà¹ˆà¸²à¸™'), 'err'); return; }
+    orig();
+  });
+
+  wrap('unlock-send', function (orig) {
+    if (!st.txId) { orig(); return; }
+    var S = C.getState();
+    S.dep.ack = 'wait'; S.dep.ackT = true; C.render();
+    api('/api/kiosk/deposit/' + st.txId + '/unlock', { method: 'POST' })
+      .then(function () {
+        var s = C.getState();
+        s.dep.ack = 'ok';
+        C.render();
+      })
+      .catch(function (err) {
+        var s = C.getState();
+        s.dep.ack = err.status === 504 ? 'timeout' : 'fail';
+        C.render();
+        refreshKiosk();
+      });
+  });
+
+  wrap('w-confirm', function (orig) {
+    if (!st.txId) { orig(); return; }
+    C.toast(C.L('Measuringâ€¦', 'à¸à¸³à¸¥à¸±à¸‡à¸Šà¸±à¹ˆà¸‡â€¦'));
+    api('/api/kiosk/deposit/' + st.txId + '/measure', { method: 'POST' })
+      .then(function (measured) {
+        var S = C.getState();
+        S.demo.weight = 'stable';
+        st.sensorWeight = measured.weight_kg;
+        st.weightSeries = [measured.weight_kg];
+        C.go('09');
+      })
+      .catch(function (err) {
+        C.toast(err.message, 'err');
+        refreshKiosk();
+      });
+  });
+
+  wrap('secure-confirm', function () {
+    if (!st.txId) { return; }
+    var S = C.getState();
+    S.dep.lockAck = 'wait'; C.render();
+    api('/api/kiosk/deposit/' + st.txId + '/confirm', {
+      method: 'POST',
+      json: { pin: S.dep.pin, confirm: S.dep.pin2 }
+    }).then(function (secrets) {
+      return api('/api/kiosk/deposit/' + st.txId + '/lock', { method: 'POST' }).then(function (locked) {
+        st.claimToken = secrets.claim_token;
+        st.claimUrl = locked.claim_url;
+        st.recoveryCode = secrets.recovery_code;
+        S.dep.lockAck = 'ok';
+        S.dep.doneId = st.txId;
+        refreshAll().then(function () {
+          C.go('12');
+        });
+      });
+    }).catch(function (err) {
+      S.dep.lockAck = err.status === 504 ? 'timeout' : 'fail';
+      C.render();
+      toastErr(err);
+      refreshKiosk();
+    });
+  });
+
+  wrap('ret-scan-ok', function (orig) {
+    orig();
+    refreshKiosk();
+  });
+
+  wrap('ret-pin-verify', function (orig) {
+    if (!st.txId) { orig(); return; }
+    var S = C.getState();
+    api('/api/kiosk/retrieval/' + st.txId + '/verify', { method: 'POST', json: { pin: S.ret.pin } })
+      .then(function (quote) {
+        st.quote = quote;
+        S.ret.pinErr = '';
+        S.ret.quoteAt = C.vnow();
+        C.go('15');
+      })
+      .catch(function (err) {
+        S.ret.pinTries = (S.ret.pinTries || 0) + 1;
+        S.ret.pinErr = err.status === 429 ? err.message : C.L('Incorrect PIN', 'PIN à¹„à¸¡à¹ˆà¸–à¸¹à¸à¸•à¹‰à¸­à¸‡');
+        S.ret.pin = '';
+        C.render();
+      });
+  });
+
+  wrap('ret-to-pay', function (orig) {
+    if (!st.txId) { orig(); return; }
+    api('/api/kiosk/retrieval/' + st.txId + '/payment', { method: 'POST' }).then(function (payment) {
+      st.paymentId = payment.id;
+      st.checkoutUrl = payment.checkout_url;
+      C.getState().ret.quoteAt = C.vnow();
+      C.go('16');
+    }).catch(toastErr);
+  });
+
+  wrap('ret-open-checkout', function (orig) {
+    if (!st.checkoutUrl) { orig(); return; }
+    window.open(st.checkoutUrl, '_blank', 'noopener');
+  });
+
+  wrap('ret-pay-check', function (orig, val) {
+    if (!st.paymentId) { orig(val); return; }
+    api('/api/payment/' + st.paymentId).then(function (payment) {
+      if (payment.status === 'paid') {
+        var S = C.getState();
+        var tx = C.activeTx();
+        if (tx) { tx.payment = 'paid'; tx.paidAt = C.vnow(); tx.billingEnd = C.vnow(); }
+        S.demo.pay = 'paid';
+        S.ret.paidAdv = false;
+        S.ret.unlock = 'wait';
+        C.go('17');
+        refreshAll();
+      } else if (payment.status === 'expired') {
+        C.getState().demo.pay = 'expired';
+        C.render();
+      } else {
+        C.toast(C.L('Payment not confirmed yet', 'à¸¢à¸±à¸‡à¹„à¸¡à¹ˆà¸¢à¸·à¸™à¸¢à¸±à¸™à¸à¸²à¸£à¸Šà¸³à¸£à¸°à¹€à¸‡à¸´à¸™'), 'err');
+      }
+    }).catch(toastErr);
+  });
+
+  wrap('ret-unlock', function (orig) {
+    if (!st.txId) { orig(); return; }
+    var S = C.getState();
+    S.ret.unlock = 'wait'; S.ret.unT = true; C.render();
+    api('/api/kiosk/retrieval/' + st.txId + '/unlock', { method: 'POST' })
+      .then(function () {
+        var s = C.getState();
+        s.ret.unlock = 'ok';
+        C.render();
+      })
+      .catch(function (err) {
+        var s = C.getState();
+        s.ret.unlock = err.status === 504 ? 'timeout' : 'fail';
+        C.render();
+        refreshKiosk();
+      });
+  });
+
+  wrap('ret-secure', function (orig) {
+    if (!st.txId) { orig(); return; }
+    var S = C.getState();
+    S.ret.lockAck = 'wait'; C.render();
+    api('/api/kiosk/retrieval/' + st.txId + '/complete', { method: 'POST' })
+      .then(function () {
+        return api('/api/kiosk/retrieval/' + st.txId + '/finish', { method: 'POST' });
+      })
+      .then(function (finished) {
+        var s = C.getState();
+        s.ret.lockAck = 'ok';
+        s.ret.receipt = finished.receipt;
+        upsertTx({
+          id: st.txId,
+          storage: 'completed',
+          retrievedAt: C.vnow(),
+          billingEnd: C.vnow(),
+          fee: {
+            base: finished.receipt.base_fee_satang / 100,
+            rate: finished.receipt.rate_satang_per_kg_hour / 100,
+            kg: finished.receipt.weight_kg,
+            hours: Math.round(finished.receipt.billable_minutes / 60 * 100) / 100,
+            total: finished.receipt.amount_satang / 100
+          }
+        });
+        st.txId = null;
+        refreshAll();
+        C.go('19');
+      })
+      .catch(function (err) {
+        var s = C.getState();
+        s.ret.lockAck = err.status === 504 ? 'timeout' : 'fail';
+        C.render();
+        toastErr(err);
+        refreshKiosk();
+      });
+  });
+
+  /* ---------------- mobile ---------------- */
+  wrap('m-pay-confirm', function (orig) {
+    if (!LIVE.active) { orig(); return; }
+    var tx = C.activeTx();
+    var sessionId = tx && tx.live && tx.live.payment && tx.live.payment.id;
+    if (!sessionId) { C.toast(C.L('Open the payment QR first', 'à¹€à¸›à¸´à¸” QR à¸Šà¸³à¸£à¸°à¹€à¸‡à¸´à¸™à¸à¹ˆà¸­à¸™'), 'err'); return; }
+    var S = C.getState();
+    S.demo.pay = 'verifying'; C.render();
+    api('/api/payment/' + sessionId + '/confirm', { method: 'POST' })
+      .then(function () {
+        S.demo.pay = 'paid';
+        C.toast(C.L('Payment confirmed - return to the kiosk', 'à¸Šà¸³à¸£à¸°à¹€à¸‡à¸´à¸™à¹à¸¥à¹‰à¸§ - à¸à¸¥à¸±à¸šà¹„à¸›à¸—à¸µà¹ˆà¸•à¸¹à¹‰'));
+        C.render();
+        refreshAll();
+      })
+      .catch(function (err) {
+        S.demo.pay = 'failed'; C.render(); toastErr(err);
+      });
+  });
+
+  wrap('m-claim-done', function (orig) {
+    var params = new URLSearchParams(window.location.search);
+    var token = params.get('t');
+    if (!LIVE.active || !token) { orig(); return; }
+    api('/api/owner/claim', { method: 'POST', json: { token: token } }).then(function (claim) {
+      st.ownerToken = claim.token;
+      window.localStorage.setItem('lockly-owner-token', claim.token);
+      st.txId = claim.tx.id;
+      refreshOwner();
+      orig();
+    }).catch(toastErr);
+  });
+
+  function refreshOwner() {
+    if (!st.ownerToken) return Promise.resolve();
+    return api('/api/owner/storage').then(function (tx) {
+      st.serverTx = [tx];
+      hydrateTransactions([tx]);
+      return api('/api/owner/pickup-qr').then(function (qr) {
+        st.pickupUrl = qr.url;
+      }).catch(function () {});
+    }).catch(function (err) {
+      if (err.status === 401) { window.localStorage.removeItem('lockly-owner-token'); st.ownerToken = null; }
+    });
+  }
+
+  wrap('m-qr-refresh', function (orig) {
+    if (!LIVE.active) { orig(); return; }
+    api('/api/owner/pickup-qr').then(function (qr) {
+      st.pickupUrl = qr.url;
+      C.getState().mobile.qrAt = C.vnow();
+      C.render();
+    }).catch(toastErr);
+  });
+
+  wrap('m-share-create', function (orig) {
+    if (!LIVE.active) { orig(); return; }
+    var S = C.getState();
+    api('/api/owner/share', { method: 'POST', json: { nickname: (S.mobile.shareNick || 'Friend').slice(0, 40), ttl_minutes: 1440 } })
+      .then(function (grant) {
+        S.db.grants.unshift({
+          id: grant.grant.id,
+          nickname: grant.grant.nickname,
+          storage: st.txId,
+          status: 'active',
+          createdAt: C.vnow(),
+          expiresAt: grant.grant.expires_at * 1000,
+          used: false,
+          url: grant.url
+        });
+        S.modal = null;
+        C.toast(C.L('Share link created - send the PIN separately', 'à¸ªà¸£à¹‰à¸²à¸‡à¸¥à¸´à¸‡à¸à¹Œà¹à¸Šà¸£à¹Œà¹à¸¥à¹‰à¸§ - à¸ªà¹ˆà¸‡ PIN à¹à¸¢à¸à¸•à¹ˆà¸²à¸‡à¸«à¸²à¸'));
+        C.render();
+      })
+      .catch(toastErr);
+  });
+
+  /* ---------------- admin ---------------- */
+  wrap('admin-login-form', function (orig) {
+    if (!LIVE.active) { orig(); return; }
+    var S = C.getState();
+    api('/api/admin/login', {
+      method: 'POST',
+      json: { username: S.admin.user || S.admin.username || 'admin', password: S.admin.pw || '' }
+    }).then(function () {
+      st.admin = true;
+      S.admin.authed = true;
+      S.admin.loginErr = '';
+      refreshAdmin().then(function () { C.go('31'); });
+    }).catch(function (err) {
+      S.admin.authed = false;
+      S.admin.loginErr = err.message;
+      C.render();
+    });
+  });
+
+  wrap('admin-logout', function (orig) {
+    if (!LIVE.active) { orig(); return; }
+    api('/api/admin/logout', { method: 'POST' }).then(function () {
+      st.admin = false;
+      C.getState().admin.authed = false;
+      C.go('30');
+    });
+  });
+
+  wrap('admin-maint-confirm', function (orig) {
+    if (!LIVE.active || !st.admin) { orig(); return; }
+    var lk = C.locker01();
+    var next = lk.status === 'maintenance' ? 'available' : 'maintenance';
+    api('/api/admin/locker/status', { method: 'POST', json: { status: next } })
+      .then(function () {
+        C.getState().modal = null;
+        C.toast(C.L('Locker status updated', 'à¸­à¸±à¸›à¹€à¸”à¸•à¸ªà¸–à¸²à¸™à¸°à¸•à¸¹à¹‰à¹à¸¥à¹‰à¸§'));
+        refreshAdmin();
+      })
+      .catch(toastErr);
+  });
+
+  wrap('admin-inc-resolve', function (orig, val) {
+    if (!LIVE.active || !st.admin) { orig(val); return; }
+    var id = typeof val === 'string' ? val : C.getState().admin.incSel;
+    api('/api/admin/incidents/' + encodeURIComponent(id) + '/resolve', { method: 'POST' })
+      .then(function () {
+        C.toast(C.L('Incident resolved', 'à¸›à¸´à¸”à¹€à¸«à¸•à¸¸à¸à¸²à¸£à¸“à¹Œà¹à¸¥à¹‰à¸§'));
+        refreshAdmin();
+      })
+      .catch(toastErr);
+  });
+
+  /* ---------------- boot ---------------- */
+  function boot() {
+    // Only a Gateway-served page carries this marker; the static prototype must
+    // never probe for an API (that would log a 404 and change prototype behaviour).
+    if (!window.LOCKLY_LIVE_BOOT) return;
+    api('/api/config').then(function (config) {
+      LIVE.active = true;
+      LIVE.config = st.config = config;
+      st.ownerToken = window.localStorage.getItem('lockly-owner-token');
+      api('/api/admin/session').then(function (s) { if (s && s.authenticated) { st.admin = true; C.getState().admin.authed = true; refreshAdmin(); } }).catch(function () {});
+      subscribe();
+      refreshKiosk().then(function () {
+        return refreshOwner();
+      }).then(function () {
+        return refreshAll();
+      });
+      window.setInterval(function () {
+        api('/health').then(function (h) {
+          st.health = h.services;
+          st.mqtt = h.services.mqtt;
+        }).catch(function () {});
+      }, 15000);
+    }).catch(function () {
+      LIVE.active = false; /* static prototype mode */
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();
+
+
+

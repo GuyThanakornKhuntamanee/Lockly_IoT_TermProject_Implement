@@ -22,7 +22,10 @@
   /* ---------------- clock (shared virtual fixture clock, Asia/Bangkok) ---------------- */
   var BOOT = Date.now();
   var EPOCH = Date.parse('2026-11-27T13:30:00+07:00');
-  function vnow() { return EPOCH + (Date.now() - BOOT); }
+  function vnow() {
+    if (window.LocklyLive && window.LocklyLive.active) return window.LocklyLive.now();
+    return EPOCH + (Date.now() - BOOT);
+  }
   var TZ = 'Asia/Bangkok';
   function fmtDate(ms) {
     try {
@@ -411,6 +414,7 @@
   }
   function locker01() { return S.db.lockers['01']; }
   function sensors() {
+    if (window.LocklyLive && window.LocklyLive.active) return window.LocklyLive.sensors();
     var fresh = S.demo.fresh;
     return {
       weight: fresh === 'offline' ? null : (locker01().status === 'occupied' ? 4.0 : 0.0),
@@ -422,6 +426,7 @@
     };
   }
   function servicesHealth() {
+    if (window.LocklyLive && window.LocklyLive.active) return window.LocklyLive.servicesHealth();
     var mode = S.demo.services || 'all';
     function h(key, en, th, def) {
       var st = def;
