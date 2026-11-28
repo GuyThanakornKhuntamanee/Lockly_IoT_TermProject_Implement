@@ -14,7 +14,7 @@ const CHROME = fs.existsSync('C:\\Program Files\\Google\\Chrome\\Application\\ch
   : 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const CDP = 9414;
 const LOCAL = 'http://127.0.0.1:8000';
-const LAN = 'http://172.20.10.9:8000';
+const LAN = process.env.ACCESS_LAN || 'http://172.20.10.9:8000';
 const ENV = {};
 for (const line of fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8').split(/\r?\n/)) {
   const i = line.indexOf('=');

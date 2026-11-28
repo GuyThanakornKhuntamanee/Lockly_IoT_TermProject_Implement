@@ -50,11 +50,14 @@ Without this step the deposit flow cannot confirm the item weight on real hardwa
 - `uhubctl` needs root. Either add a narrow sudoers rule for that exact command or keep
   `screen_only` (the white-screen flash needs no USB power). The gateway is never run as root.
 
-## 6. Cloudflare Tunnel (only if remote access is wanted)
+## 6. Cloudflare Tunnel — quick tunnel is running; fixed URL needs a domain
 
-Not installed, no credentials on this machine. Needs an account login and a domain/route decision.
-When available, expose only Mobile/Admin routes — never the kiosk, dev, camera, MQTT, Influx, AI or
-SSH. See `gateway/docs/DEPLOYMENT.md`.
+Done: `cloudflared` is installed on the Pi and `scripts/pi_quick_tunnel.sh` starts a quick tunnel,
+updates `PUBLIC_BASE_URL` and restarts the gateway.
+
+What only you can do: if you want a **fixed** URL, put a domain on Cloudflare (free plan, nameserver
+change) and authorise `cloudflared tunnel login` once. Then the tunnel can be named, with per-path
+ingress rules and Cloudflare Access. Without a domain the URL stays random and changes per start.
 
 ## 7. Housekeeping
 

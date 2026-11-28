@@ -57,6 +57,10 @@ def bearer(authorization: str | None) -> str | None:
 
 
 def is_loopback(request: Request) -> bool:
+    # A tunnel (cloudflared) connects from 127.0.0.1, so a loopback source alone
+    # does not mean "the kiosk itself". Any forwarded client header disqualifies it.
+    if request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for"):
+        return False
     host = request.client.host if request.client else ""
     return host in {"127.0.0.1", "::1", "localhost"}
 

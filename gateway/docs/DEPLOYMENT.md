@@ -190,13 +190,38 @@ value is sent to `POST /api/admin/login` as the username, so enter **`admin`** (
 `ADMIN_USERNAME`) and the password from `.env` `ADMIN_PASSWORD`. The fixture hint on the screen is
 prototype-only and is not valid against the gateway.
 
-## Cloudflare Tunnel (not configured)
+## Cloudflare Tunnel (quick tunnel running)
 
-The plan allows remote Mobile/Admin access through a tunnel. Nothing is installed or authorized yet.
-When it is:
+`cloudflared` 2026.11.2 is installed on the Pi. There is no domain on Cloudflare yet, so it runs a
+**quick tunnel**: the URL is random and changes every time it starts.
 
-- expose only `/mobile*` and `/admin*` (plus `/api/owner*`, `/api/shared*`, `/api/payment*`,
-  `/api/admin*`, `/api/events?scope=owner|admin`);
-- never expose `/api/kiosk*`, `/api/dev*`, `/api/config`, `/api/kiosk/camera/*`, MQTT, InfluxDB,
-  AI service or SSH;
-- `PUBLIC_BASE_URL` must become the tunnel URL so claim and payment QRs point outside the LAN.
+```bash
+bash ~/Lockly/scripts/pi_quick_tunnel.sh
+# prints e.g. https://plant-serial-practice-region.trycloudflare.com
+```
+
+The script starts cloudflared, extracts the URL, writes `PUBLIC_BASE_URL` in `~/Lockly/.env`, and
+restarts the gateway so claim/payment QR links use the new host. `logs-tunnel.txt` holds the tunnel
+log. Stop it with `pkill -f "cloudflared tunnel --url"` (the gateway keeps serving the LAN).
+
+Security posture of the public entry point (verified from outside through the tunnel):
+
+| Path | Result |
+|---|---|
+| `/`, `/kiosk` | blocked page ("kiosk on the device only") |
+| `/api/config` | non-secret config; `kiosk_token: null` (forwarded headers are never loopback) |
+| `/api/kiosk/*` | 401 without the device-only token |
+| `/api/dev/*` | 403 |
+| `/api/admin/*` | 401 without the admin cookie |
+| `/mobile`, `/claim`, `/shared`, `/pay` | reachable, as intended |
+
+Caveats:
+- The URL changes on every start, so QR codes issued before a restart stop working.
+- `/admin` is protected by the password in `.env` only. Use a strong `ADMIN_PASSWORD` and stop the
+  tunnel when it is not needed. Cloudflare Access (email OTP) needs an account and is not configured.
+- Quick tunnels have no per-path ingress rules; the app-level checks above are what keep the kiosk
+  and hardware surfaces out.
+
+For a **fixed URL**, move to a named tunnel once a domain is on Cloudflare: `cloudflared tunnel
+login`, `cloudflared tunnel create lockly`, a config with an ingress rule per hostname/path, and a
+DNS route. That also allows a path allowlist and Cloudflare Access.

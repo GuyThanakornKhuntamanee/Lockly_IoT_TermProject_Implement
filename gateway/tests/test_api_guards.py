@@ -41,6 +41,32 @@ def test_invalid_bodies_return_consistent_errors(client):
     assert set(body) == {"error", "detail"}
 
 
+def test_kiosk_token_is_never_served_through_a_tunnel(client):
+    # A tunnel client reaches the gateway from 127.0.0.1 but carries forwarding headers.
+    tunnelled = client.get("/api/config", headers={"cf-connecting-ip": "203.0.113.9"})
+    assert tunnelled.status_code == 200
+    assert tunnelled.json()["kiosk_token"] is None
+    forwarded = client.get("/api/config", headers={"x-forwarded-for": "203.0.113.9"})
+    assert forwarded.json()["kiosk_token"] is None
+
+
+def test_is_loopback_rejects_forwarded_headers():
+    from types import SimpleNamespace
+
+    from app.api.deps import is_loopback
+
+    local = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
+    assert is_loopback(local) is True
+    tunnelled = SimpleNamespace(
+        headers={"cf-connecting-ip": "203.0.113.9"}, client=SimpleNamespace(host="127.0.0.1")
+    )
+    assert is_loopback(tunnelled) is False
+    proxied = SimpleNamespace(
+        headers={"x-forwarded-for": "203.0.113.9"}, client=SimpleNamespace(host="127.0.0.1")
+    )
+    assert is_loopback(proxied) is False
+
+
 def test_dev_controls_are_off_in_real_mode():
     settings = make_settings(app_mode="real")
     app = create_app(

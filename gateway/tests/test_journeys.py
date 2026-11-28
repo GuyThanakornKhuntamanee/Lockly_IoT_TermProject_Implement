@@ -6,7 +6,7 @@ from conftest import KIOSK, deposit_to_active, feed_weight
 
 
 def test_deposit_happy_path_stores_item(client, service):
-    result = deposit_to_active(client, service)
+    deposit_to_active(client, service)
     assert service.locker["status"] == "in_use"
     assert service.active_tx["status"] == "active"
     tx = service.active_tx
@@ -115,4 +115,5 @@ def test_claim_is_owner_scoped_and_shares_are_revocable(client, service):
     assert denied.json()["error"] == "owner_only"
     # but a shared session may still view the storage
     assert client.get("/api/owner/storage", headers={"Authorization": f"Bearer {shared_token}"}).status_code == 200
+
 
