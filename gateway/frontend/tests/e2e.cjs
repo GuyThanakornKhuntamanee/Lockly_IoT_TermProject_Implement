@@ -279,6 +279,13 @@ async function main() {
   await clickText('Continue'); await sleep(1600);
   check('unlock acknowledged', await ev('document.body.textContent.indexOf("Acknowledged")>=0'));
   await clickText('I have placed the item'); await sleep(500);
+  check('weight step offers back and cancel', await ev('!!document.querySelector("[data-act=dep-back-unlock]") && !!document.querySelector("[data-act=dep-cancel]")'));
+  await ev('document.querySelector("[data-act=dep-cancel]").click()'); await sleep(300);
+  check('cancel modal after unlock offers lock & cancel', await ev('(function(){var d=document.getElementById("app-modal");return !!(d&&d.open&&d.textContent.indexOf("Lock & cancel")>=0);})()'));
+  await clickText('Keep depositing'); await sleep(300);
+  await clickText('Back'); await sleep(300);
+  check('weight step back returns to unlock step', await ev('document.body.textContent.indexOf("Open the locker & place your item")>=0'));
+  await clickText('I have placed the item'); await sleep(500);
   await clickText('Confirm weight'); await sleep(500);
   check('review step reachable', await ev('document.body.textContent.indexOf("Review your deposit")>=0'));
   var wentPin = await clickText('Confirm & set PIN'); await sleep(700);
@@ -341,6 +348,10 @@ async function main() {
   await ev('(function(){var i=document.querySelector("[data-bind=\\"admin.pw\\"]");if(i){i.click();i.focus();}return !!i;})()');
   await sleep(500);
   check('clicking password field does not trigger login', await ev('document.body.textContent.indexOf("Sign-in failed")<0 && !!document.querySelector("[data-bind=\\"admin.pw\\"]")'));
+  await ev('window.LocklyActs["admin-login"]()'); await sleep(300);
+  check('empty login is refused with a message', await ev('!!document.body.textContent.match(/Enter your email and password first|กรอกอีเมลและรหัสผ่านให้ครบก่อน/)'));
+  check('admin login has no prefilled email', await ev('(document.querySelector("[data-bind=\\"admin.email\\"]")||{}).value===""'));
+  await setVal('[data-bind="admin.email"]', 'admin@lockly.demo');
   await setVal('[data-bind="admin.pw"]', 'LocklyDemo!');
   await clickText('Sign in'); await sleep(1600);
   check('admin overview after login', await ev('document.body.textContent.indexOf("IoT Operations")>=0'));

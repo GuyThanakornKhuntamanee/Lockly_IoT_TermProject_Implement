@@ -22,6 +22,9 @@
       (next ? U.btn({ label: next.label, act: nextAct, variant: 'primary', icon: next.icon || 'arrowR', disabled: next.disabled, reason: next.reason, loading: next.loading }) : '') +
       '</div>';
   }
+  function cancelBtn(disabled, reason) {
+    return U.btn({ label: L('Cancel deposit', 'ยกเลิกการฝาก'), act: 'dep-cancel', variant: 'ghost', disabled: disabled, reason: reason });
+  }
   function availInfo() {
     var lk = C.locker01();
     var count = lk.status === 'available' ? 1 : 0;
@@ -240,8 +243,7 @@
     },
     footer: function () {
       g();
-      return footer(L('Back', 'กลับ'), 'dep-back-guide', null, null,
-        U.btn({ label: L('Cancel deposit', 'ยกเลิกการฝาก'), act: 'dep-cancel', variant: 'ghost' }));
+      return footer(L('Back', 'กลับ'), 'dep-back-guide', null, null, cancelBtn());
     }
   };
 
@@ -342,6 +344,7 @@
       var ack = S.dep.ack;
       return '<div class="action-bar">' +
         U.btn({ label: L('Back', 'กลับ'), act: 'dep-back-inspect', variant: 'ghost', icon: 'chevL', disabled: ack === 'ok', reason: ack === 'ok' ? L('Door may be open — use safe return', 'ประตูอาจเปิดอยู่ — ใช้ขั้นตอนคืนของ') : null }) +
+        cancelBtn(ack === 'wait', ack === 'wait' ? L('Command in flight', 'มีคำสั่งกำลังดำเนินการ') : null) +
         '<span class="grow"></span>' +
         (ack === 'wait' ? U.btn({ label: L('Sending…', 'กำลังส่ง…'), act: 'noop', variant: 'primary', loading: true })
           : ack === 'ok'
@@ -390,8 +393,10 @@
       g();
       var w = weightInfo();
       return '<div class="action-bar">' +
+        U.btn({ label: L('Back', 'กลับ'), act: 'dep-back-unlock', variant: 'ghost', icon: 'chevL' }) +
         U.btn({ label: L('Re-measure', 'ชั่งใหม่'), act: 'w-remeasure', variant: 'ghost', icon: 'refresh' }) +
         '<span class="grow"></span>' +
+        cancelBtn() +
         U.btn({ label: L('Confirm weight', 'ยืนยันน้ำหนัก'), act: 'w-confirm', variant: 'primary', icon: 'check',
           disabled: !w.ok, reason: !w.ok ? w.note : null }) + '</div>';
     }
@@ -426,7 +431,7 @@
     },
     footer: function () {
       return footer(L('Re-measure', 'ชั่งใหม่'), 'review-remeasure',
-        { label: L('Confirm & set PIN', 'ยืนยันและตั้ง PIN') }, 'review-next');
+        { label: L('Confirm & set PIN', 'ยืนยันและตั้ง PIN') }, 'review-next', cancelBtn());
     }
   };
 
@@ -459,6 +464,7 @@
       var ready = (S.dep.pinStage === 2 ? S.dep.pin2 : S.dep.pin).length === need;
       return '<div class="action-bar">' +
         U.btn({ label: L('Back', 'กลับ'), act: 'dep-back-review', variant: 'ghost', icon: 'chevL' }) +
+        cancelBtn() +
         '<span class="grow"></span>' +
         U.btn({ label: S.dep.pinStage === 2 ? L('Confirm PIN', 'ยืนยัน PIN') : L('Continue', 'ต่อไป'), act: 'pin-next', variant: 'primary', icon: 'arrowR',
           disabled: !ready, reason: !ready ? L('Enter all six digits', 'ใส่ให้ครบ 6 หลัก') : null }) + '</div>';
@@ -498,6 +504,7 @@
         U.btn({ label: L('Continue', 'ต่อไป'), act: 'secure-next', variant: 'primary', icon: 'arrowR' }) + '</div>';
       return '<div class="action-bar">' +
         U.btn({ label: L('Back', 'กลับ'), act: 'dep-back-pin', variant: 'ghost', icon: 'chevL', disabled: ack === 'wait', reason: ack === 'wait' ? L('Command in flight', 'มีคำสั่งกำลังดำเนินการ') : null }) +
+        cancelBtn(ack === 'wait', ack === 'wait' ? L('Command in flight', 'มีคำสั่งกำลังดำเนินการ') : null) +
         '<span class="grow"></span>' +
         U.btn({ label: ack === 'wait' ? L('Securing…', 'กำลังล็อก…') : L('Confirm & lock', 'ยืนยันและล็อก'), act: ack === 'wait' ? 'noop' : 'secure-confirm', variant: 'primary', icon: 'lock', loading: ack === 'wait', disabled: ack === 'wait' }) + '</div>';
     }
@@ -585,20 +592,29 @@
   acts['dep-guide-next'] = function () { g(); if (S.dep.guideAck) C.go('05'); };
   acts['dep-cancel'] = function () { S.modal = 'dep-cancel'; C.render(); };
   acts['dep-cancel-confirm'] = function () {
-    g(); S.modal = null; resetDep(); C.toast(L('Deposit cancelled safely', 'ยกเลิกการฝากอย่างปลอดภัย')); C.go('02');
+    g();
+    var note = S.dep.cancelNote;
+    S.modal = null;
+    resetDep();
+    C.toast(note || L('Deposit cancelled safely', 'ยกเลิกการฝากอย่างปลอดภัย'));
+    C.go('02');
   };
   acts['dep-back-guide'] = function () { C.go('04'); };
   acts['dep-back-cam'] = function () { g(); S.dep.cam = 'idle'; C.go('05'); };
 
   acts['cam-capture'] = function () {
     g();
+    if (S.dep.cam === 'counting' || S.dep.cam === 'captured') return;
     if (S.demo.cam === 'unavailable') { C.toast(L('Camera unavailable', 'กล้องใช้งานไม่ได้'), 'err'); return; }
-    S.dep.cam = 'counting'; S.dep.capN = 3; C.render();
+    S.dep.cam = 'counting'; S.dep.capN = 3; S.dep.capAt = Date.now(); C.render();
     var tick = function () {
       g();
       if (S.dep.cam !== 'counting') return;
-      if (S.dep.capN > 1) { S.dep.capN--; C.render(); window.setTimeout(tick, 900); }
-      else { S.dep.cam = 'captured'; C.render(); }
+      var left = 2700 - (Date.now() - (S.dep.capAt || Date.now()));
+      if (left <= 0) { S.dep.cam = 'captured'; S.dep.capN = 1; C.render(); return; }
+      S.dep.capN = Math.max(1, Math.ceil(left / 900));
+      C.render();
+      window.setTimeout(tick, Math.min(900, left));
     };
     window.setTimeout(tick, 900);
   };
@@ -614,6 +630,7 @@
   acts['ai-retake'] = function () { g(); S.dep.cam = 'idle'; S.dep.ai = 'pending'; C.go('05'); };
   acts['ai-continue'] = function () { g(); S.dep.ack = 'wait'; S.dep.ackT = false; C.go('07'); };
   acts['dep-back-inspect'] = function () { C.go('06'); };
+  acts['dep-back-unlock'] = function () { C.go('07'); };
 
   acts['unlock-send'] = function () {
     g();
@@ -809,11 +826,11 @@
     var afterUnlock = S.dep.ack === 'ok';
     return U.modal('m-dep-cancel', L('Cancel this deposit?', 'ยกเลิกการฝากนี้หรือไม่'),
       '<p>' + esc(afterUnlock
-        ? L('The locker was already unlocked — an item may be inside. Continue only with the safe return flow.', 'ปลดล็อกไปแล้ว — อาจมีสิ่งของอยู่ด้านใน เดินหน้าต่อเฉพาะขั้นตอนคืนของที่ปลอดภัยเท่านั้น')
+        ? L('The locker was already opened. Cancelling sends a lock command first — close the door before you continue. If you placed your item inside, do not cancel: ask the attendant for a safe return.', 'ตู้ถูกเปิดแล้ว การยกเลิกจะส่งคำสั่งล็อกก่อน — ปิดประตูก่อนดำเนินการต่อ หากคุณวางสิ่งของไว้ด้านในแล้ว ห้ามยกเลิก: ขอความช่วยเหลือจากเจ้าหน้าที่เพื่อคืนของอย่างปลอดภัย')
         : L('Your selection and photo will be released. Nothing was stored.', 'การเลือกและรูปภาพจะถูกยกเลิก ไม่มีอะไรถูกเก็บไว้')) + '</p>',
       '<div class="btn-row" style="justify-content:flex-end">' +
       U.btn({ label: L('Keep depositing', 'ฝากต่อ'), act: 'modal-close', variant: 'outline' }) +
-      U.btn({ label: afterUnlock ? L('Safe return flow', 'ขั้นตอนคืนของ') : L('Cancel', 'ยกเลิก'), act: afterUnlock ? 'modal-close' : 'dep-cancel-confirm', variant: afterUnlock ? 'primary' : 'danger' }) +
+      U.btn({ label: afterUnlock ? L('Lock & cancel', 'ล็อกและยกเลิก') : L('Cancel', 'ยกเลิก'), act: 'dep-cancel-confirm', variant: 'danger' }) +
       '</div>');
   };
 

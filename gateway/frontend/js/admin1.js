@@ -408,6 +408,11 @@
   /* ---------------- acts ---------------- */
   acts['admin-login'] = function () {
     g();
+    if (!(S.admin.email || '').trim() || !(S.admin.pw || '')) {
+      S.admin.loginErr = L('Enter your email and password first', 'กรอกอีเมลและรหัสผ่านให้ครบก่อน');
+      C.render();
+      return;
+    }
     S.admin.loggingIn = true; S.admin.loginErr = ''; C.render();
     window.setTimeout(function () {
       g();

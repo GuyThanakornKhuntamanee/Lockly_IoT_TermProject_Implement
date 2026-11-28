@@ -32,6 +32,15 @@ CAPTURES_DIR = GATEWAY_DIR.parent / "data" / "captures"
 DEFAULT_SECRETS = {"change-me", ""}
 
 
+class _NoCacheStaticFiles(StaticFiles):
+    """Revalidate static assets so a deployed UI fix reaches an open kiosk."""
+
+    def file_response(self, *args, **kwargs):  # noqa: ANN002, ANN003 - Starlette internal signature
+        response = super().file_response(*args, **kwargs)
+        response.headers["cache-control"] = "no-cache"
+        return response
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -187,7 +196,7 @@ def create_app(
         app.add_api_route(path, page(filename), include_in_schema=False)
 
     if FRONTEND_DIR.exists():
-        app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+        app.mount("/", _NoCacheStaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
 
     return app
 

@@ -100,9 +100,9 @@ brightness 114.7, **sharpness 22.7** (เกณฑ์ AI ต้อง ≥50 → 
 
 | ชุด | คำสั่ง | ผล |
 |---|---|---|
-| Gateway unit/integration | `gateway\.venv\Scripts\python -m pytest -q` | **30 passed** |
+| Gateway unit/integration | `gateway\.venv\Scripts\python -m pytest -q` | **33 passed** |
 | Lint | `... -m ruff check app` | clean |
-| Prototype UI (fixture mode) | `node gateway\frontend\tests\e2e.cjs` | **100/100**, 0 console errors |
+| Prototype UI (fixture mode) | `node gateway\frontend\tests\e2e.cjs` | **105/105**, 0 console errors |
 | Live journey (deposit→claim→pay→retrieve) | `node tools\live_check.cjs` | **19/19** |
 | Access/security surfaces | `node tools\access_check.cjs` | **17/17** |
 | No flicker | `node tools\flicker_check.cjs <url>` | **0 re-renders / 10 s** |
@@ -167,6 +167,9 @@ brightness 114.7, **sharpness 22.7** (เกณฑ์ AI ต้อง ≥50 → 
 | kiosk ผ่าน tunnel ได้ kiosk token | `is_loopback()` ต้องปฏิเสธ `CF-Connecting-IP`/`X-Forwarded-For` (แก้แล้ว) + uvicorn `--proxy-headers` |
 | mobile กด back แล้วไป kiosk | `m-go-kiosk` ถูก wrap ให้ไปจอ 20 (My Storage) |
 | ยกเลิก deposit แล้วตู้ค้าง reserved | `dep-cancel-confirm` ต้องเรียก `/cancel`; ถ้าค้างแล้วใช้ `POST /api/admin/session/cancel` |
+| ยกเลิกหลังปลดล็อกแล้วตู้เป็น `recovery_required` | ตั้งใจ — ส่ง lock ก่อนแล้วไม่ปล่อยตู้เป็นว่างจนกว่าค่าน้ำหนักสดจะยืนยันว่าว่าง; แอดมินกด `POST /api/admin/recovery/resolve` |
+| หน้า admin/ฟอร์มกระพริบ, login ส่งรัว | live pages ไม่ sync `lockly-proto-v1` ข้ามแท็บแล้ว (ใช้ server truth) และฟอร์ม login ไม่ยิง API ถ้า email/password ยังไม่ครบ |
+| Countdown ถ่ายรูปค้างที่ 3/2/1 | ตั้งเวลาด้วย `capAt` แบบอิงเวลา และ boot จะรีเซ็ต `dep.cam='counting'` ที่ค้างจากการโหลดหน้าใหม่กลับเป็น idle |
 | AI คืน `uncertain` ตลอด | เช็ค `GEMINI_MODEL` (2.5-flash retired; ใช้ `gemini-3.5-flash`) และคุณภาพภาพ (brightness/sharpness ≥50) |
 | Pi เริ่ม gateway แล้วได้ mock camera | `.env` เคยเป็น `CAMERA_SOURCE=mock` — แก้แล้ว; อย่าลืม env ตอน launch |
 

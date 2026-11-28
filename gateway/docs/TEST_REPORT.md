@@ -6,8 +6,8 @@ Measured on 28 Nov 2026. Only what was actually run appears here.
 
 | Suite | Command | Result |
 |---|---|---|
-| Gateway unit/integration | `gateway/.venv/Scripts/python -m pytest -q` | **28 passed** |
-| Prototype UI regressions | `node gateway/frontend/tests/e2e.cjs` | **100/100**, 0 console errors |
+| Gateway unit/integration | `gateway/.venv/Scripts/python -m pytest -q` | **33 passed** |
+| Prototype UI regressions | `node gateway/frontend/tests/e2e.cjs` | **105/105**, 0 console errors |
 | Live UI journey + admin | `node tools/live_check.cjs` | **19/19**, 0 console errors |
 | Lint | `gateway/.venv/Scripts/python -m ruff check app` | clean |
 | Access surface | `node tools/access_check.cjs` | **17/17** — `/` redirects to `/mobile`, kiosk token gate, mobile back never opens the kiosk |

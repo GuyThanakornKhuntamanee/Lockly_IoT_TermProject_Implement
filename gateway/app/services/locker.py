@@ -351,14 +351,31 @@ class LockerService:
             tx = self._get_tx(tx_id)
             if tx["status"] in {"active", "completed"}:
                 raise DomainError(409, "invalid_state", tx["status"])
-            if tx.get("unlocked_at"):
+            unlocked = bool(tx.get("unlocked_at"))
+            if unlocked:
                 await self._command("lock", tx_id)
             tx["status"] = "cancelled"
             tx.setdefault("events", []).append({"at": time.time(), "type": "cancelled", "detail": ""})
             await self._save_tx(tx)
             self.active_tx = None
-            await self._save_locker(status="available", active_tx=None)
+            # A lock acknowledgement is not a door state. After an unlock the locker is
+            # only reusable when a fresh weight reading proves it is empty.
+            if unlocked and not self._locker_empty():
+                await self._save_locker(status="recovery_required", active_tx=None)
+                await self._incident(
+                    "cancel_after_unlock", "high",
+                    "Deposit cancelled after unlock; locker emptiness is unconfirmed", tx_id,
+                )
+            else:
+                await self._save_locker(status="available", active_tx=None)
             return tx
+
+    def _locker_empty(self) -> bool:
+        reading = self.registry.get("weight", self.settings.mqtt_stale_seconds)
+        if not reading or reading.get("stale"):
+            return False
+        value = reading.get("value")
+        return isinstance(value, (int, float)) and value < self.settings.min_item_weight_kg
 
     # ------------------------------------------------------------- retrieval
     def _get_tx(self, tx_id: str) -> dict:

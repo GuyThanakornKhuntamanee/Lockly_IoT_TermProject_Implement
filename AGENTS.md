@@ -27,7 +27,7 @@ Windows PowerShell; the machine policy blocks `npm.ps1`, so use `npm.cmd` if npm
 # gateway tests / lint
 cd gateway; .\.venv\Scripts\python -m pytest -q; .\.venv\Scripts\python -m ruff check app
 
-# prototype regressions (must stay 100/100, 0 console errors)
+# prototype regressions (must stay 105/105, 0 console errors)
 cd gateway\frontend; node tests/e2e.cjs
 
 # live journey against a running stack (gateway :8000, simulator :8099)

@@ -614,6 +614,9 @@
 
   /* ---------------- shared-state sync (same origin, other tabs/apps) ---------------- */
   function syncFromStorage() {
+    // Live pages take their truth from the gateway; syncing their fixture snapshot
+    // from another tab only causes cross-tab re-render storms (and lost form input).
+    if (window.LocklyLive && window.LocklyLive.active) return false;
     var keep = S.screen;
     if (!C.reloadFromStorage()) return false;
     S.screen = keep;
@@ -718,8 +721,10 @@
     var paidApplied = false;
     var pm = /paid=([^&]+)/.exec(location.hash || '');
     if (pm) { try { paidApplied = applyReturnPayment(decodeURIComponent(pm[1])); } catch (errP2) { paidApplied = false; } }
-    /* seed login fields */
-    if (!S.admin.email) { S.admin.email = 'admin@lockly.demo'; S.admin.pw = ''; }
+    /* login fields always start empty: the admin types the configured email */
+    S.admin.email = ''; S.admin.pw = '';
+    /* a fresh page load cannot resume a capture timer: show the idle camera again */
+    if (S.dep && S.dep.cam === 'counting') { S.dep.cam = 'idle'; S.dep.capN = 3; }
     registerCoreActs();
     modals['session'] = function () {
       return U.modal('m-session', L('Session about to expire', 'เซสชันใกล้หมดเวลา'),

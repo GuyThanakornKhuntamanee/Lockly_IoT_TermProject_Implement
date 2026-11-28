@@ -188,10 +188,10 @@ Stop the test instance afterwards: `sudo fuser -k 8010/tcp` on the Pi.
 
 ## Admin login
 
-The dashboard's login form asks for an email because the prototype had no accounts. In live mode the
-value is sent to `POST /api/admin/login` as the username, so enter **`admin`** (from `.env`
-`ADMIN_USERNAME`) and the password from `.env` `ADMIN_PASSWORD`. The fixture hint on the screen is
-prototype-only and is not valid against the gateway.
+The dashboard's login form asks for an email; that value is sent to `POST /api/admin/login` as the
+username. Enter the `.env` `ADMIN_USERNAME` (default `admin@lockly.demo`) and `ADMIN_PASSWORD`.
+Both fields open empty — there is no prefilled demo email in live mode. The fixture hint on the
+screen is prototype-only and is not valid against the gateway.
 
 ## Cloudflare Tunnel (quick tunnel running)
 

@@ -280,10 +280,6 @@
   }
 
   /* ---------------- SSE ---------------- */
-  var lastSensorRender = 0;
-  // Structural refresh only where values are laid out in cards/charts. Numbers on
-  // the deposit/retrieval screens are patched in place (1 Hz) instead of
-  // re-rendering the page, which is what caused the flicker.
   var SENSOR_SCREENS = { '31': 1, '33': 1 };
 
   function patchLiveValues() {
@@ -310,7 +306,7 @@
     var active = document.activeElement;
     if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
     if (!SENSOR_SCREENS[S.screen]) return;
-    C.render();
+    safeRender();
   }
 
   function subscribe() {
@@ -327,9 +323,6 @@
         if (w.state !== st.lastWeightState) {
           st.lastWeightState = w.state;
           renderForSensors();
-        } else if (Date.now() - lastSensorRender > 5000) {
-          lastSensorRender = Date.now();
-          renderForSensors();
         }
         return;
       }
@@ -345,7 +338,8 @@
           acts['c-present']();
           return;
         }
-        C.render();
+        // Background presence updates must not rebuild an open dialog.
+        safeRender();
       }
     };
     source.onerror = function () { /* EventSource retries on its own */ };
@@ -512,6 +506,8 @@
   wrap('dep-sel-confirm', function (orig) {
     var request = api('/api/kiosk/deposit', { method: 'POST' });
     st.depositPromise = request;
+    st.sensorWeight = null;
+    st.weightSeries = [];
     request.then(function (tx) {
       st.txId = tx.id;
       st.inspectionId = null;
@@ -519,7 +515,12 @@
       st.claimUrl = null;
       st.paymentId = null;
       refreshKiosk();
-      orig();
+      // The reservation is ours: navigate directly instead of re-checking the local
+      // locker mirror, which an SSE refresh may already have marked occupied.
+      var S = C.getState();
+      S.dep.race = false;
+      S.dep.sel = '01';
+      C.go('04');
     }).catch(function (err) {
       var S = C.getState();
       S.dep.race = true; S.dep.sel = null;
@@ -529,6 +530,8 @@
   });
 
   wrap('cam-capture', function (orig) {
+    var S = C.getState();
+    if (S.dep.cam === 'counting' || S.dep.cam === 'captured') return;
     orig();
     if (!st.txId) return;
     if (st.captureUrl) { URL.revokeObjectURL(st.captureUrl); st.captureUrl = null; st.captureBlob = null; }
@@ -585,12 +588,24 @@
     // Wait for an in-flight reservation so a fast "cancel" still reaches the server.
     Promise.resolve(st.depositPromise).catch(function () {}).then(function () {
       if (!st.txId) { orig(); return; }
-      api('/api/kiosk/deposit/' + st.txId + '/cancel', { method: 'POST' })
+      var id = st.txId;
+      api('/api/kiosk/deposit/' + id + '/cancel', { method: 'POST' })
         .then(function () {
           st.captureUrl = null;
           st.captureBlob = null;
           st.inspectionId = null;
-          refreshAll();
+          st.sensorWeight = null;
+          st.weightSeries = [];
+          if (st.txId === id) st.txId = null;
+          return refreshAll();
+        })
+        .then(function () {
+          var S = C.getState();
+          var lk = S.db && S.db.lockers && S.db.lockers['01'];
+          // The gateway holds a locker opened during the deposit until a human checks it.
+          S.dep.cancelNote = lk && lk.status !== 'available'
+            ? C.L('Deposit cancelled - the locker is held for a safety check', 'ยกเลิกการฝากแล้ว - ตู้ถูกกันไว้รอตรวจสอบความปลอดภัย')
+            : null;
           orig();
         })
         .catch(function (err) {
@@ -603,8 +618,12 @@
   // Leaving the kiosk mid-deposit must not leave a reservation behind.
   function abandonDeposit() {
     if (!st.txId) return;
-    api('/api/kiosk/deposit/' + st.txId + '/cancel', { method: 'POST' })
-      .then(function () { refreshAll(); })
+    var id = st.txId;
+    api('/api/kiosk/deposit/' + id + '/cancel', { method: 'POST' })
+      .then(function () {
+        if (st.txId === id) { st.txId = null; st.sensorWeight = null; }
+        refreshAll();
+      })
       .catch(function () {});
   }
 
@@ -643,7 +662,7 @@
   });
 
   wrap('w-confirm', function (orig) {
-    if (!st.txId) { orig(); return; }
+    if (!st.txId || st.sensorWeight != null) { orig(); return; }
     C.toast(C.L('Measuring…', 'กำลังชั่ง…'));
     api('/api/kiosk/deposit/' + st.txId + '/measure', { method: 'POST' })
       .then(function (measured) {
@@ -897,12 +916,18 @@
   // The form's submit handler delegates to `admin-login`; wrap the real one.
   wrap('admin-login', function (orig) {
     var S = C.getState();
+    // Entering the email and pressing Enter must not submit a half-filled form.
+    if (!(S.admin.email || '').trim() || !(S.admin.pw || '')) {
+      S.admin.loginErr = C.L('Enter your email and password first', 'กรอกอีเมลและรหัสผ่านให้ครบก่อน');
+      C.render();
+      return;
+    }
     S.admin.loggingIn = true;
     S.admin.loginErr = '';
     C.render();
     api('/api/admin/login', {
       method: 'POST',
-      json: { username: (S.admin.email || '').trim() || 'admin', password: S.admin.pw || '' }
+      json: { username: (S.admin.email || '').trim(), password: S.admin.pw || '' }
     }).then(function () {
       st.admin = true;
       S.admin.loggingIn = false;

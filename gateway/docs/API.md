@@ -28,7 +28,7 @@ Auth:
 | POST | `/api/kiosk/deposit/{tx}/measure` | waits for a stable weight, returns it |
 | POST | `/api/kiosk/deposit/{tx}/confirm` | `{"pin","confirm"}` → claim token + recovery code |
 | POST | `/api/kiosk/deposit/{tx}/lock` | starts the storage; returns the claim URL |
-| POST | `/api/kiosk/deposit/{tx}/cancel` | safe cancel; locks first if the locker was opened |
+| POST | `/api/kiosk/deposit/{tx}/cancel` | locks first if the locker was opened; only returns the locker to available when a fresh weight reading proves it is empty, otherwise `recovery_required` |
 | POST | `/api/kiosk/scan` | `{"token": "<pickup token>"}` |
 | POST | `/api/kiosk/retrieval/{tx}/verify` | `{"pin"}` → quote; 401 on wrong PIN, 429 when locked out |
 | GET | `/api/kiosk/retrieval/{tx}/quote` | current amount |

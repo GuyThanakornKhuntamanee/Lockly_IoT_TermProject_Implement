@@ -46,7 +46,9 @@ deposit:   reserved → inspecting → ready_to_unlock → awaiting_placement
                     ↘ inspection_failed (reject/uncertain/unavailable)
 
            awaiting_placement → awaiting_confirm → awaiting_closure → active
-                                    ↘ cancelled (before unlock, or safe cancel after)
+                                    ↘ cancelled (before unlock: locker released;
+                                      after unlock: lock sent, locker held in
+                                      recovery_required unless weight proves empty)
 
 retrieval: active → retrieval_quoted → payment_pending → paid
                 → awaiting_removal → awaiting_closure → completed

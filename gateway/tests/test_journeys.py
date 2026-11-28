@@ -54,6 +54,40 @@ def test_second_deposit_is_refused_while_in_use(client, service):
     assert second.json()["error"] in {"locker_unavailable", "locker_busy"}
 
 
+def _unlock_deposit(client, service, weight_kg: float) -> str:
+    tx_id = client.post("/api/kiosk/deposit", headers=KIOSK).json()["id"]
+    feed_weight(service, [weight_kg, weight_kg, weight_kg])
+    client.post(f"/api/kiosk/deposit/{tx_id}/capture", headers=KIOSK)
+    client.post(f"/api/kiosk/deposit/{tx_id}/inspection?flash_ack=true", headers=KIOSK)
+    assert client.post(f"/api/kiosk/deposit/{tx_id}/unlock", headers=KIOSK).status_code == 200
+    return tx_id
+
+
+def test_cancel_before_unlock_releases_locker(client, service):
+    tx_id = client.post("/api/kiosk/deposit", headers=KIOSK).json()["id"]
+    assert client.post(f"/api/kiosk/deposit/{tx_id}/cancel", headers=KIOSK).status_code == 200
+    assert service.locker["status"] == "available"
+    assert service.active_tx is None
+    assert "lock" not in client.mqtt.commands
+
+
+def test_cancel_after_unlock_with_item_requires_recovery(client, service):
+    tx_id = _unlock_deposit(client, service, 2.0)
+    assert client.post(f"/api/kiosk/deposit/{tx_id}/cancel", headers=KIOSK).status_code == 200
+    assert "lock" in client.mqtt.commands
+    assert service.locker["status"] == "recovery_required"
+    incidents = service.store.get("incidents") or {}
+    assert any(i["kind"] == "cancel_after_unlock" for i in incidents.values())
+
+
+def test_cancel_after_unlock_when_empty_releases_locker(client, service):
+    tx_id = _unlock_deposit(client, service, 0.0)
+    assert client.post(f"/api/kiosk/deposit/{tx_id}/cancel", headers=KIOSK).status_code == 200
+    assert "lock" in client.mqtt.commands
+    assert service.locker["status"] == "available"
+    assert service.active_tx is None
+
+
 def test_retrieval_requires_payment_then_completes(client, service):
     stored = deposit_to_active(client, service)
     tx_id = stored["tx_id"]
