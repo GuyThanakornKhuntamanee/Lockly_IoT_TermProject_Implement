@@ -107,6 +107,26 @@ curl -s -o /tmp/still.jpg -w '%{http_code} %{size_download}\n' \
   http://127.0.0.1:8000/api/kiosk/camera/still
 ```
 
+## AI service on the Pi (deferred)
+
+Installing the full Python AI stack on the Pi is **not done**: `pip install -r requirements.txt`
+resolves `torch` to the CUDA build and starts pulling ~600 MB NVIDIA wheels, which is wrong for a
+Pi and would fill the 6 GB free disk (the install was stopped and the pip cache purged).
+
+The supported path on Debian 13 arm64, when the Gemini key exists:
+
+```bash
+sudo apt-get install -y python3-torch python3-torchvision python3-opencv
+cd ~/Lockly/ai-service
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install --no-deps ultralytics fastapi uvicorn python-multipart python-dotenv google-genai
+```
+
+Until then the AI service runs on the development laptop. In that case:
+- start it with `--host 0.0.0.0` on the laptop (LAN only, firewall-scoped),
+- set `AI_SERVICE_URL=http://<laptop-lan-ip>:8001` in the Pi `.env`,
+- remember a laptop-AI setup is a demo convenience, not the target deployment.
+
 ## Recommended startup order
 
 1. Mosquitto → 2. InfluxDB → 3. AI service → 4. Gateway → 5. Node simulator (dev) or power the ESP32.

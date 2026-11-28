@@ -280,7 +280,16 @@
         window.clearTimeout(st.timer);
         st.timer = window.setTimeout(refreshAll, 300);
       }
-      if (event.type === 'presence.updated') { C.render(); }
+      if (event.type === 'presence.updated') {
+        var S = C.getState();
+        // Commercial Mode (screen 40) exits on confirmed presence; the screen's own
+        // grace timer decides when to return after confirmed absence.
+        if (S.screen === '40' && event.data && event.data.confirmed && typeof acts['c-present'] === 'function') {
+          acts['c-present']();
+          return;
+        }
+        C.render();
+      }
     };
     source.onerror = function () { /* EventSource retries on its own */ };
   }
