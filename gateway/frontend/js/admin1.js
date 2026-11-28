@@ -44,8 +44,8 @@
         '<button type="button" class="btn btn-outline btn-icon" data-act="admin-toggle-pw" data-fk="tgpw" aria-label="' + esc(show ? L('Hide password', 'ซ่อนรหัสผ่าน') : L('Show password', 'แสดงรหัสผ่าน')) + '">' + I(show ? 'eyeOff' : 'eye') + '</button>' +
         '</div></div>' +
         U.btn({ label: S.admin.loggingIn ? L('Signing in…', 'กำลังเข้าสู่ระบบ…') : L('Sign in', 'เข้าสู่ระบบ'), act: 'admin-login', variant: 'primary', size: 'lg', block: true, loading: S.admin.loggingIn, disabled: S.admin.loggingIn }) +
-        U.banner({ kind: 'info', title: L('Demo fixture credentials', 'ข้อมูลจำลองสำหรับเดโม'), text: '<span class="num">' + esc(FIXTURE_EMAIL) + ' / ' + esc(FIXTURE_PW) + '</span>' }) +
-        '<div class="small muted">' + esc(L('Mock authentication for the prototype — backend validates role on every protected request.', 'จำลองการยืนยันตัวตนสำหรับต้นแบบ — ระบบตรวจสอบสิทธิ์ทุกคำขอ')) + '</div>' +
+        (window.LocklyLive && window.LocklyLive.active ? '' : U.banner({ kind: 'info', title: L('Demo fixture credentials', 'ข้อมูลจำลองสำหรับเดโม'), text: '<span class="num">' + esc(FIXTURE_EMAIL) + ' / ' + esc(FIXTURE_PW) + '</span>' }) +
+        '<div class="small muted">' + esc(L('Mock authentication for the prototype — backend validates role on every protected request.', 'จำลองการยืนยันตัวตนสำหรับต้นแบบ — ระบบตรวจสอบสิทธิ์ทุกคำขอ')) + '</div>') +
         '</form></div></div>';
     }
   };
@@ -73,7 +73,7 @@
         '<div class="grid-4">' +
         U.kpi({ label: L('Locker occupancy', 'การใช้ตู้'), value: '<span class="num">' + (lk.status === 'occupied' ? '1 / 1' : '0 / 1') + '</span>', sub: esc(L('1 installed locker (02/03 not installed)', 'ตู้ติดตั้ง 1 ตู้ (02/03 ยังไม่ติดตั้ง)')) }) +
         U.kpi({ label: L('Services online', 'บริการออนไลน์'), value: '<span class="num">' + online + ' / 6</span>', sub: esc(L('only measured health', 'แสดงเฉพาะที่วัดได้')) }) +
-        U.kpi({ label: L('Deposits today', 'รายการฝากวันนี้'), value: '<span class="num">' + depositsToday + '</span>', sub: esc(L('from fixture dataset', 'จากชุดข้อมูลจำลอง')) }) +
+        U.kpi({ label: L('Deposits today', 'รายการฝากวันนี้'), value: '<span class="num">' + depositsToday + '</span>', sub: esc(window.LocklyLive && window.LocklyLive.active ? L('live data', 'ข้อมูลจริง') : L('from fixture dataset', 'จากชุดข้อมูลจำลอง')) }) +
         U.kpi({ label: L('Unresolved alerts', 'แจ้งเตือนค้าง'), value: '<span class="num">' + openInc + '</span>', sub: openInc ? '<span class="t-warn">' + esc(L('needs review', 'ต้องตรวจสอบ')) + '</span>' : esc(L('all clear', 'เรียบร้อย')) }) +
         '</div>' +
         '<div class="a-grid-bento">' +
@@ -453,7 +453,7 @@
       a.href = URL.createObjectURL(blob);
       a.download = 'lockly-sensor-export.csv';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      C.toast(L('CSV exported (fixture data)', 'ส่งออก CSV แล้ว (ข้อมูลจำลอง)'));
+    C.toast(window.LocklyLive && window.LocklyLive.active ? L('CSV exported', 'ส่งออก CSV แล้ว') : L('CSV exported (fixture data)', 'ส่งออก CSV แล้ว (ข้อมูลจำลอง)'));
     } catch (e) { C.toast(L('Export blocked in this environment', 'ส่งออกไม่ได้ในสภาพแวดล้อมนี้'), 'err'); }
   };
   acts['admin-tx-view'] = function (val) { g(); S.admin.txView = val; C.render(); };

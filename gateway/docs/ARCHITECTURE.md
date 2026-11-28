@@ -68,9 +68,12 @@ Rules enforced in code:
 
 | Surface | Rule |
 |---|---|
-| `/api/config` (kiosk token) | loopback only — the kiosk UI runs on the Pi's own screen |
+| `/api/config` | non-secret settings to everyone; the kiosk token only when the client is loopback |
+| kiosk page off-device | a browser on the LAN gets a blocked screen, never the prototype fixture world |
+| prototype scaffolding | demo panel, screen navigator, demo switches and fixture credentials are hidden in live mode |
 | kiosk endpoints | `x-kiosk-token` header; never exposed through the tunnel |
-| owner endpoints | signed owner session (`Authorization: Bearer`), 60 min TTL |
+| owner endpoints | signed owner session from the claim QR (`Authorization: Bearer`), 60 min TTL, one tx |
+| recovery | not implemented server-side; the UI refuses to accept a code instead of faking one |
 | shared sessions | read-only view; cannot issue a pickup pass or manage sharing |
 | admin endpoints | signed HttpOnly cookie, 8 h, login rate-limited |
 | dev endpoints | `APP_MODE=mock` **and** loopback only |

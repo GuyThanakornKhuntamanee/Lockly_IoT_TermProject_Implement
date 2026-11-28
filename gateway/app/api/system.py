@@ -46,13 +46,17 @@ async def health(request: Request) -> dict:
 
 @router.get("/api/config")
 async def config(request: Request) -> dict:
-    """Kiosk bootstrap. The kiosk token is only issued to the local host."""
+    """Kiosk bootstrap. The kiosk token is issued only to the local host.
+
+    Non-secret settings are returned everywhere so the mobile and admin pages can
+    boot through a tunnel; the kiosk page blocks itself when the token is absent.
+    """
     settings = request.app.state.settings
-    if not is_loopback(request):
-        raise DomainError(403, "local_only", "Kiosk configuration is served on the kiosk host only")
+    local = is_loopback(request)
     return {
         "mode": settings.app_mode,
-        "kiosk_token": settings.kiosk_token,
+        "kiosk_token": settings.kiosk_token if local else None,
+        "kiosk_local": local,
         "public_base_url": settings.public_base_url,
         "locker_id": settings.locker_id,
         "pricing": service(request).pricing.snapshot(),

@@ -10,6 +10,7 @@ Measured on 28 Nov 2026. Only what was actually run appears here.
 | Prototype UI regressions | `node gateway/frontend/tests/e2e.cjs` | **100/100**, 0 console errors |
 | Live UI journey + admin | `node tools/live_check.cjs` | **19/19**, 0 console errors |
 | Lint | `gateway/.venv/Scripts/python -m ruff check app` | clean |
+| Access surface | `node tools/access_check.cjs` | **11/11** — LAN kiosk blocked, no demo panel/navigator, no fixture credentials, admin login server-only |
 
 What the pytest suite pins down:
 

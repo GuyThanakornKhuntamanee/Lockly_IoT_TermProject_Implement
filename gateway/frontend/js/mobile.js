@@ -350,7 +350,7 @@
           U.banner({ kind: 'warn', title: L('Claim link expired', 'ลิงก์หมดอายุ'), text: esc(L('Reissue needs a verified recovery path — a public regenerate button never grants ownership.', 'การออกใหม่ต้องผ่านช่องทางกู้คืนที่ยืนยันแล้ว — ปุ่มออกใหม่ทั่วไปไม่มอบสิทธิ์')) }) +
           U.btn({ label: L('Open recovery', 'เปิดการกู้คืน'), act: 'm-recover', variant: 'primary', block: true }) + '</div>';
       }
-      var code = (tx && tx.recoveryCode) || 'LKRC-7K4Q-9M2X';
+      var code = (tx && tx.recoveryCode) || (window.LocklyLive && window.LocklyLive.active ? '—' : 'LKRC-7K4Q-9M2X');
       return '<div class="m-main center od-stack" style="--od-gap:16px">' +
         '<div class="success-check">' + I('shield') + '</div>' +
         '<div class="h2">' + esc(L('You own this storage', 'คุณเป็นเจ้าของรายการนี้')) + '</div>' +

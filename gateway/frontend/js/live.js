@@ -260,7 +260,9 @@
   }
 
   function refreshAll() {
-    return refreshKiosk().then(refreshAdmin).catch(function () {});
+    var tasks = [refreshAdmin()];
+    if (st.config && st.config.kiosk_token) tasks.unshift(refreshKiosk());
+    return Promise.all(tasks).catch(function () {});
   }
 
   /* ---------------- SSE ---------------- */
@@ -379,8 +381,7 @@
 
   LIVE.txId = function () { return st.txId; };
 
-  LIVE.seriesLabels = function () {
-    var s = C.SERIES || {};
+  LIVE.seriesLabels = function () {    var s = C.SERIES || {};
     var n = Math.max((s.temp || []).length, (s.weight || []).length, (s.imu || []).length, (s.light || []).length, 2);
     var out = [];
     for (var i = n - 1; i >= 0; i--) out.push(C.fmtTime(Date.now() - i * 60000));
@@ -524,6 +525,7 @@
         st.claimToken = secrets.claim_token;
         st.claimUrl = locked.claim_url;
         st.recoveryCode = secrets.recovery_code;
+        upsertTx({ id: st.txId, recoveryCode: st.recoveryCode });
         S.dep.lockAck = 'ok';
         S.dep.doneId = st.txId;
         refreshAll().then(function () {
@@ -654,8 +656,17 @@
   });
 
   /* ---------------- mobile ---------------- */
-  wrap('m-pay-confirm', function (orig) {
-    if (!LIVE.active) { orig(); return; }
+  /* Recovery is not implemented server-side in this build; never accept a code
+     in the browser, and never show the fixture code as if it were real. */
+  wrap('m-rec-redeem', function () {
+    C.toast(C.L('Recovery is handled by staff in this build', 'การกู้คืนต้องติดต่อเจ้าหน้าที่'), 'err');
+  });
+
+  wrap('m-transfer', function () {
+    C.toast(C.L('Trusted-device transfer is not available in this build', 'การโอนสิทธิ์ยังไม่เปิดใช้ในระบบนี้'), 'err');
+  });
+
+  wrap('m-pay-confirm', function (orig) {    if (!LIVE.active) { orig(); return; }
     var tx = C.activeTx();
     var sessionId = tx && tx.live && tx.live.payment && tx.live.payment.id;
     if (!sessionId) { C.toast(C.L('Open the payment QR first', 'เปิด QR ชำระเงินก่อน'), 'err'); return; }
@@ -814,32 +825,83 @@
     return Promise.resolve();
   }
 
+  /* ---------------- prototype scaffolding ---------------- */
+  function hideScaffolding() {
+    document.documentElement.classList.add('lockly-live');
+    var style = document.createElement('style');
+    style.textContent =
+      '.lockly-live #nav-fab,.lockly-live .nav-panel,.lockly-live #demo-fab,' +
+      '.lockly-live .demo-panel,.lockly-live .proto-bar,.lockly-live [data-act^="demo-"]' +
+      '{display:none!important}';
+    document.head.appendChild(style);
+  }
+
+  function blockPage(title, detail) {
+    document.documentElement.classList.add('lockly-blocked');
+    document.body.innerHTML =
+      '<div style="min-height:100vh;display:grid;place-items:center;padding:32px;' +
+      'font-family:\'IBM Plex Sans Thai\',system-ui,sans-serif;background:#0B3B39;color:#F8FAFC;text-align:center">' +
+      '<div style="max-width:460px;display:grid;gap:12px">' +
+      '<div style="font-weight:700;letter-spacing:.08em;color:#5EEAD4">LOCKLY</div>' +
+      '<div style="font-size:22px;font-weight:600">' + title + '</div>' +
+      '<div style="color:#CBD5E1;font-size:14px;line-height:1.6">' + detail + '</div>' +
+      '</div></div>';
+  }
+
   /* ---------------- boot ---------------- */
   function boot() {
     // Only a Gateway-served page carries this marker; the static prototype must
     // never probe for an API (that would log a 404 and change prototype behaviour).
     if (!window.LOCKLY_LIVE_BOOT) return;
     api('/api/config').then(function (config) {
+      var path = window.location.pathname;
+      var kioskPage = path === '/' || path === '/index.html' || path === '/kiosk';
+      if (kioskPage && !config.kiosk_token) {
+        // The kiosk UI is a local device surface. A browser on the LAN must not
+        // get the prototype fixture world instead.
+        blockPage(
+          'Kiosk ใช้งานได้บนหน้าจอของตู้เท่านั้น',
+          'Open this page on the Raspberry Pi itself. For your own storage, use the link on your phone.'
+        );
+        return;
+      }
       LIVE.active = true;
       LIVE.config = st.config = config;
+      hideScaffolding();
       st.ownerToken = window.localStorage.getItem('lockly-owner-token');
-      api('/api/admin/session').then(function (s) { if (s && s.authenticated) { st.admin = true; C.getState().admin.authed = true; refreshAdmin(); } }).catch(function () {});
-      subscribe();
-      refreshKiosk().then(function () {
-        return refreshOwner();
-      }).then(function () {
-        return handleEntryLinks();
-      }).then(function () {
-        return refreshAll();
-      });
+      api('/api/admin/session').then(function (s) {
+        if (s && s.authenticated) {
+          st.admin = true;
+          C.getState().admin.authed = true;
+          refreshAdmin();
+        }
+      }).catch(function () {});
+      if (config.kiosk_token) {
+        subscribe();
+      } else {
+        refreshOwner();
+      }
+      if (config.kiosk_token) {
+        refreshKiosk()
+          .then(refreshOwner)
+          .then(handleEntryLinks)
+          .then(refreshAll);
+      } else {
+        refreshOwner().then(handleEntryLinks);
+      }
       window.setInterval(function () {
         api('/health').then(function (h) {
           st.health = h.services;
           st.mqtt = h.services.mqtt;
         }).catch(function () {});
       }, 15000);
-    }).catch(function () {
-      LIVE.active = false; /* static prototype mode */
+    }).catch(function (err) {
+      if (window.LOCKLY_LIVE_BOOT) {
+        blockPage(
+          'ไม่สามารถเชื่อมต่อ Gateway ได้',
+          'The gateway is not reachable from this browser. Check the service and reload.'
+        );
+      }
     });
   }
 
