@@ -251,9 +251,19 @@ gateway\.venv\Scripts\python tools\journey.py
 
 ## 13. สถานะ git
 
-branch `master` (repo ใหม่), working tree clean, commit ล่าสุด `bdb7abb`
-commit ก่อนหน้า: `2e6e1e4` (kiosk fixes), `1935cdf` (root redirect), `3cac718` (live values),
-`1dc7b7b` (flicker), `6180c88` (kiosk token), `e028756` (tunnel + forwarded-header fix)
+remote `origin`: `https://github.com/GuyThanakornKhuntamanee/Lockly_IoT_TermProject_Implement.git`
+branch `main` (ตรงกับ `origin/main`), working tree clean, commit ล่าสุด `6335579`
+(2026-11-28)
+
+ทุก commit (18 commits) ถูกเขียน author/committer ใหม่เป็น
+`Thanakorn Khuntamanee <179616158+GuyThanakornKhuntamanee@users.noreply.github.com>`
+แล้ว force-push — เครื่อง/clone อื่นต้อง `git fetch && git reset --hard origin/main`
+(SHA เก่าที่เคยอ้างถึง เช่น `bdb7abb`, `2e6e1e4` ใช้ไม่ได้แล้ว)
+
+commit ล่าสุด: `6335579` (kiosk/admin fixes), `c4e4c99` (handoff), `b579e08` (camera AF),
+`5a1e56d` (kiosk cancel/photo/flicker), `1a64463` (root redirect)
+
+`.serena/` เป็น config ของเครื่องมือ agent — อยู่ใน `.gitignore` ไม่ push
 
 `references/` เป็น clone ของ repo ทีม (gitignored) — **ห้ามแก้**; ถ้าจะ patch firmware ให้ทำใน
 `gateway/firmware/` หรือเสนอ patch โดยไม่ push ไป repo ทีม
