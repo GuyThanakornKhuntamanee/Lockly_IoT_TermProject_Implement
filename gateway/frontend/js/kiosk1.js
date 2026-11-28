@@ -370,9 +370,9 @@
       return '<div class="reveal split split-b">' +
         '<div>' + depStepper('08') + '</div><div></div>' +
         '<div class="k-stage od-stack" style="--od-gap:16px">' + illo.scale() +
-        '<div class="readout"><div class="r-val">' + (w.val == null ? '—' : w.val.toFixed(2)) + '</div>' +
+        '<div class="readout"><div class="r-val" data-live="weight-value">' + (w.val == null ? '—' : w.val.toFixed(2)) + '</div>' +
         '<div class="r-unit">' + esc(L('kilograms', 'กิโลกรัม')) + '</div>' +
-        '<span class="chip ' + (w.ok ? 'chip-ok' : w.state === 'overload' ? 'chip-danger' : 'chip-warn') + '" style="justify-self:center"><span class="dot"></span>' + esc(w.note) + '</span></div></div>' +
+        '<span class="chip ' + (w.ok ? 'chip-ok' : w.state === 'overload' ? 'chip-danger' : 'chip-warn') + '" style="justify-self:center"><span class="dot"></span>' + '<span data-live="weight-note">' + esc(w.note) + '</span></span></div></div>' +
         '<div class="od-stack" style="--od-gap:16px">' +
         '<h1 class="h1">' + esc(L('Check the weight', 'ตรวจสอบน้ำหนัก')) + '</h1>' +
         U.kv([
@@ -410,7 +410,7 @@
         '<div><div class="strong">' + esc(L('Backpack (captured)', 'เป้ (ตามที่ถ่าย)')) + '</div>' +
         '<div class="small">' + esc(L('AI result: no prohibited item detected in image', 'ผล AI: ไม่พบสิ่งของต้องห้ามในรูปภาพ')) + '</div></div></div>' +
         U.kv([
-          [L('Recorded weight', 'น้ำหนักที่บันทึก'), '<span class="num">' + esc(C.fmtKg(w.val || 4)) + '</span>'],
+          [L('Recorded weight', 'น้ำหนักที่บันทึก'), '<span class="num" data-live="weight-review">' + esc(C.fmtKg(w.val || 4)) + '</span>'],
           [L('Locker', 'ตู้'), '01'],
           [L('Inspection', 'การตรวจสอบ'), U.st('approved')]
         ]) + '</div>' +

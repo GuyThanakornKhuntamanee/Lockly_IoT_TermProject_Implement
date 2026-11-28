@@ -270,10 +270,29 @@
 
   /* ---------------- SSE ---------------- */
   var lastSensorRender = 0;
-  // Screens that actually display sensor values. Every other screen must not be
-  // re-rendered by telemetry: a full render re-creates the camera <img> (stream
-  // reconnect) and resets transient UI, which looked like constant flicker.
-  var SENSOR_SCREENS = { '08': 1, '09': 1, '15': 1, '21': 1, '31': 1, '33': 1 };
+  // Structural refresh only where values are laid out in cards/charts. Numbers on
+  // the deposit/retrieval screens are patched in place (1 Hz) instead of
+  // re-rendering the page, which is what caused the flicker.
+  var SENSOR_SCREENS = { '31': 1, '33': 1 };
+
+  function patchLiveValues() {
+    var w = LIVE.weightInfo();
+    var s = LIVE.sensors();
+    var setAll = function (selector, text) {
+      var nodes = document.querySelectorAll(selector);
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].textContent !== text) nodes[i].textContent = text;
+      }
+    };
+    if (document.querySelector('[data-live="weight-value"]')) {
+      setAll('[data-live="weight-value"]', w.val == null ? '—' : w.val.toFixed(2));
+      setAll('[data-live="weight-note"]', w.note);
+      setAll('[data-live="weight-review"]', w.ok ? C.fmtKg(w.val) : '—');
+      var confirm = document.querySelector('[data-act="w-confirm"]');
+      if (confirm) confirm.disabled = !w.ok;
+    }
+    setAll('[data-live="temp"]', s.temp == null ? '—' : s.temp.toFixed(1) + '°C');
+  }
 
   function renderForSensors() {
     var S = C.getState();
@@ -291,8 +310,13 @@
       try { event = JSON.parse(msg.data); } catch (e) { return; }
       if (event.type === 'sensors') {
         st.sensors = event.data;
-        // At most one telemetry-driven render per 5 s, and only on data screens.
-        if (Date.now() - lastSensorRender > 5000) {
+        patchLiveValues();
+        // A state change (stable -> overload/stale) changes layout, so re-render.
+        var w = LIVE.weightInfo();
+        if (w.state !== st.lastWeightState) {
+          st.lastWeightState = w.state;
+          renderForSensors();
+        } else if (Date.now() - lastSensorRender > 5000) {
           lastSensorRender = Date.now();
           renderForSensors();
         }

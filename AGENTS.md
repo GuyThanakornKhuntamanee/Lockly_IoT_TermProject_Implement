@@ -30,6 +30,7 @@ cd ..\..; node tools\live_check.cjs
 
 # UI stability: full re-renders must stay ~0 when idle (no flicker)
 node tools\flicker_check.cjs http://127.0.0.1:8000/kiosk
+node tools\live_values_check.cjs        # weight streams at 1 Hz with no re-render
 
 # API-only journey
 gateway\.venv\Scripts\python tools\journey.py

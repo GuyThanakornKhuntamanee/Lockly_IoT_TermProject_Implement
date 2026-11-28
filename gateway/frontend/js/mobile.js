@@ -103,7 +103,7 @@
         '<div class="card od-stack" style="--od-gap:10px">' +
         '<div class="caps">' + esc(L('Live monitoring', 'ติดตามแบบสด')) + '</div>' +
         U.kv([
-          [L('Temperature', 'อุณหภูมิ'), '<span class="num">' + (sen.temp == null ? '—' : sen.temp.toFixed(1) + '°C') + '</span>'],
+          [L('Temperature', 'อุณหภูมิ'), '<span class="num" data-live="temp">' + (sen.temp == null ? '—' : sen.temp.toFixed(1) + '°C') + '</span>'],
           [L('Item presence', 'การมีสิ่งของ'), esc(sen.ultra || '—')],
           [L('Freshness', 'ความสดของข้อมูล'), esc(freshNote)]
         ]) +
