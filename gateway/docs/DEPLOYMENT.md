@@ -112,6 +112,13 @@ curl -s -o /tmp/still.jpg -w '%{http_code} %{size_download}\n' \
 1. Mosquitto → 2. InfluxDB → 3. AI service → 4. Gateway → 5. Node simulator (dev) or power the ESP32.
 6. Chromium kiosk. Stop in reverse.
 
+## Admin login
+
+The dashboard's login form asks for an email because the prototype had no accounts. In live mode the
+value is sent to `POST /api/admin/login` as the username, so enter **`admin`** (from `.env`
+`ADMIN_USERNAME`) and the password from `.env` `ADMIN_PASSWORD`. The fixture hint on the screen is
+prototype-only and is not valid against the gateway.
+
 ## Cloudflare Tunnel (not configured)
 
 The plan allows remote Mobile/Admin access through a tunnel. Nothing is installed or authorized yet.

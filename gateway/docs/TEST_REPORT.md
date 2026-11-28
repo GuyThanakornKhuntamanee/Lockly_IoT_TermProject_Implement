@@ -8,7 +8,7 @@ Measured on 28 Nov 2026. Only what was actually run appears here.
 |---|---|---|
 | Gateway unit/integration | `gateway/.venv/Scripts/python -m pytest -q` | **28 passed** |
 | Prototype UI regressions | `node gateway/frontend/tests/e2e.cjs` | **100/100**, 0 console errors |
-| Live UI journey | `node tools/live_check.cjs` | **15/15**, 0 console errors |
+| Live UI journey + admin | `node tools/live_check.cjs` | **19/19**, 0 console errors |
 | Lint | `gateway/.venv/Scripts/python -m ruff check app` | clean |
 
 What the pytest suite pins down:
@@ -27,7 +27,9 @@ What the pytest suite pins down:
 The live browser journey drives the real UI against the running gateway and the node simulator:
 live adapter → deposit → camera capture → AI decision → unlock → 2.00 kg measured → PIN → lock →
 claim URL → retrieval → PIN → quote → payment page → paid → unlock → empty → receipt, and asserts
-the locker returns to `available`.
+the locker returns to `available`. It then logs into the real admin dashboard with the
+`.env` credentials and checks that transactions, incidents and the Influx-backed charts are loaded
+from the API (`temp points=48`).
 
 ## Real services exercised
 

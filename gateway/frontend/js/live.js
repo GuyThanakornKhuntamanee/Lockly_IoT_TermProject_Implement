@@ -251,6 +251,9 @@
         };
       });
       hydrateTransactions(out[1]);
+      return api('/api/admin/sensors?minutes=60').then(function (sensors) {
+        LIVE.applySeries(sensors.series);
+      }).catch(function () {});
     }).catch(function (err) {
       if (err.status === 401) { st.admin = false; }
     });
@@ -366,6 +369,31 @@
   LIVE.paymentSession = function () { return st.paymentId; };
 
   LIVE.txId = function () { return st.txId; };
+
+  LIVE.seriesLabels = function () {
+    var s = C.SERIES || {};
+    var n = Math.max((s.temp || []).length, (s.weight || []).length, (s.imu || []).length, (s.light || []).length, 2);
+    var out = [];
+    for (var i = n - 1; i >= 0; i--) out.push(C.fmtTime(Date.now() - i * 60000));
+    return out;
+  };
+
+  LIVE.applySeries = function (series) {
+    var target = C.SERIES || {};
+    function values(key) {
+      var rows = (series && series[key]) || [];
+      return rows.map(function (row) { return row.value; }).filter(function (v) { return typeof v === 'number'; });
+    }
+    var temp = values('temperature');
+    var weight = values('weight');
+    var motion = values('motion');
+    var light = values('light').filter(function (v) { return v >= 0; });
+    if (temp.length) target.temp = temp.slice(-48);
+    if (weight.length) target.weight = weight.slice(-48);
+    if (motion.length) target.imu = motion.slice(-48);
+    if (light.length) target.light = light.slice(-48);
+    C.render();
+  };
 
   LIVE.pickupUrl = function (fallback) {
     return LIVE.active && st.pickupUrl ? st.pickupUrl : fallback;
@@ -694,18 +722,23 @@
   });
 
   /* ---------------- admin ---------------- */
-  wrap('admin-login-form', function (orig) {
-    if (!LIVE.active) { orig(); return; }
+  // The form's submit handler delegates to `admin-login`; wrap the real one.
+  wrap('admin-login', function (orig) {
     var S = C.getState();
+    S.admin.loggingIn = true;
+    S.admin.loginErr = '';
+    C.render();
     api('/api/admin/login', {
       method: 'POST',
-      json: { username: S.admin.user || S.admin.username || 'admin', password: S.admin.pw || '' }
+      json: { username: (S.admin.email || '').trim() || 'admin', password: S.admin.pw || '' }
     }).then(function () {
       st.admin = true;
+      S.admin.loggingIn = false;
       S.admin.authed = true;
       S.admin.loginErr = '';
       refreshAdmin().then(function () { C.go('31'); });
     }).catch(function (err) {
+      S.admin.loggingIn = false;
       S.admin.authed = false;
       S.admin.loginErr = err.message;
       C.render();

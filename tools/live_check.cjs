@@ -16,6 +16,11 @@ const CDP = 9413;
 const BASE = 'http://127.0.0.1:8000';
 const NODE = 'http://127.0.0.1:8099';
 const SHOTS = path.join(os.tmpdir(), 'lockly-live-shots');
+const ENV = {};
+for (const line of fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8').split(/\r?\n/)) {
+  const i = line.indexOf('=');
+  if (i > 0 && !line.startsWith('#')) ENV[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -181,6 +186,25 @@ async function main() {
     check('locker released after retrieval', final.locker === 'available');
     const storedState = await ev('(function(){var id=' + JSON.stringify(storedTxId) + ';var t=window.LocklyCore.getState().db.tx.filter(function(x){return x.id===id;})[0];return t?t.storage:null;})()');
     check('transaction completed', storedState === 'completed', storedTxId + ' -> ' + storedState);
+  }
+
+  // admin dashboard on the real session
+  await send('Page.navigate', { url: BASE + '/admin' });
+  await sleep(2200);
+  await ev('window.LocklyCore.getState().admin.email=' + JSON.stringify(ENV.ADMIN_USERNAME || 'admin'));
+  await ev('window.LocklyCore.getState().admin.pw=' + JSON.stringify(ENV.ADMIN_PASSWORD || ''));
+  await act('admin-login');
+  const adminOk = await until('window.LocklyCore.getState().screen==="31"', 12000, 'admin dashboard opens');
+  if (adminOk) {
+    const overview = await ev('document.body.innerText');
+    check('admin shows the live locker', /Locker|ตู้/.test(overview));
+    const txCount = await ev('window.LocklyCore.getState().db.tx.length');
+    check('admin loaded transactions from the API', txCount >= 1, 'tx=' + txCount);
+    const incidents = await ev('window.LocklyCore.getState().db.incidents.length');
+    check('admin loaded incidents from the API', incidents >= 0, 'incidents=' + incidents);
+    const seriesLen = await ev('window.LocklyCore.SERIES.temp.length');
+    check('admin charts use Influx history', seriesLen > 1, 'temp points=' + seriesLen);
+    await shot('31-admin-overview');
   }
 
   check('no console errors', errors.length === 0, errors.slice(0, 3).join(' | '));

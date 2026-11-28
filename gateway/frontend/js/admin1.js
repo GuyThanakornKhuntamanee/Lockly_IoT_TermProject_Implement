@@ -10,6 +10,7 @@
   var FIXTURE_EMAIL = 'admin@lockly.demo', FIXTURE_PW = 'LocklyDemo!';
 
   function seriesLabels() {
+    if (window.LocklyLive && window.LocklyLive.active && window.LocklyLive.seriesLabels) return window.LocklyLive.seriesLabels();
     var out = [];
     var base = C.vnow() - 47 * 1800000;
     for (var i = 0; i < 48; i++) out.push(C.fmtTime(base + i * 1800000));
@@ -242,7 +243,7 @@
           '<div class="od-row" style="justify-content:space-between"><span class="strong">' + esc(L('Trend · ', 'แนวโน้ม · ')) + esc(metric === 'temp' ? L('temperature', 'อุณหภูมิ') : metric === 'weight' ? L('weight', 'น้ำหนัก') : L('IMU magnitude', 'ความแรง IMU')) + ' (' + esc(range) + ')</span>' +
           '<span class="caption num">' + esc(L('min ', 'ต่ำสุด ') + min.toFixed(2) + unit + ' · avg ' + avg.toFixed(2) + unit + ' · max ' + max.toFixed(2) + unit) + '</span></div>' +
           '<div class="chart">' + CH.line({ labels: seriesLabels(), series: [{ name: metric, values: series }], h: 200, yUnit: unit }) + '</div>' +
-          (metric === 'imu' ? '<div class="chart">' + CH.line({ labels: seriesLabels(), series: [{ name: L('Gyro proxy', 'ไจโร (ประมาณ)'), values: C.SERIES.lux }], h: 140 }) + '</div>' +
+          (metric === 'imu' ? '<div class="chart">' + CH.line({ labels: seriesLabels(), series: [{ name: L('Ambient light (0-100)', 'แสงสว่าง (0-100)'), values: C.SERIES.light }], h: 140 }) + '</div>' +
             '<span class="caption">' + esc(L('Small multiples instead of a dual axis', 'ใช้กราฟแยกช่องแทนสองแกน')) + '</span>' : '') +
           '<div class="btn-row"><button type="button" class="btn btn-outline btn-sm" data-act="admin-table-view" data-fk="tb1">' + I('clipboard') + esc(L('View as table', 'ดูเป็นตาราง')) + '</button></div>' +
           (S.admin.showTable ? CH.table([L('Time', 'เวลา'), L('Value', 'ค่า')], series.slice(0, 12).map(function (v, i) { return [seriesLabels()[i], v + unit]; })) : '') +
