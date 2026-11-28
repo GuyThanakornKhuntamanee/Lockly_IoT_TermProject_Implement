@@ -100,6 +100,8 @@ the kiosk token, and that endpoint refuses non-loopback callers.
 
 ## Documentation
 
+- [`HANDOFF.md`](HANDOFF.md) — **start here**: current state, running services, gotchas, next steps
+
 - [`gateway/docs/ARCHITECTURE.md`](gateway/docs/ARCHITECTURE.md) — modules, data flow, state machine
 - [`gateway/docs/MQTT_CONTRACT.md`](gateway/docs/MQTT_CONTRACT.md) — the real firmware contract and its gaps
 - [`gateway/docs/API.md`](gateway/docs/API.md) — HTTP surface

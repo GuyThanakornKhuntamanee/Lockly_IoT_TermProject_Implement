@@ -2,6 +2,11 @@
 
 Read this before changing code. It is the contract for this repository.
 
+## Start here
+
+`HANDOFF.md` is the current state of the system: what runs where, what is verified, the gotchas
+that cost time already, and the ordered list of what is left. Read it before the first edit.
+
 ## What this repo is
 
 The real Lockly system, not a prototype:
