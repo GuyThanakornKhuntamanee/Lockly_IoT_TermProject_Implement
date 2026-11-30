@@ -48,21 +48,33 @@ The Pi has no ADC. An ESP32 reads the KY-018 analog output and prints newline JS
 ```
 
 - Firmware: `gateway/firmware/light_bridge/light_bridge.ino`
-- Wiring: KY-018 `AO` → ESP32 GPIO34, `VCC` → 3V3, `GND` → GND; ESP32 `TX` (GPIO1) → Pi pin 10
-  (GPIO15); common ground. Pi side: `/dev/serial0`, 115200 8N1.
+- Wiring: KY-018 `S` → ESP32 `D15` (GPIO15, ADC2 channel 3), `+` → 3V3, `GND` → GND;
+  ESP32 `RX2` (GPIO16) ← Pi pin 8 (GPIO14/TX), ESP32 `TX2` (GPIO17) → Pi pin 10 (GPIO15/RX);
+  common ground is required. Pi side: `/dev/serial0`, 115200 8N1.
+- GPIO15 is an **ADC2** pin, so the bridge must stay radio-free (no Wi-Fi/BT) or readings stop. It is
+  also a strapping pin: a sensor holding it low during reset can stop the board from booting — if
+  that happens, move `S` to an ADC1 pin (GPIO32–39) and change `LIGHT_PIN` in the sketch.
 - `raw_value` is a 12-bit ADC count, **not lux**. The gateway stores counts and a calibrated
-  `level` 0–100; the direction of the response depends on the module and must be measured on the rig.
+  `level` 0–100. If the count *falls* as light rises, set `LIGHT_INVERT=true`; measure on the rig.
 - Invalid lines are dropped. A garbage/absent stream leaves the reading unavailable — never zero.
 
 ### External ultrasonic presence (Commercial Mode)
 
 - HC-SR04 outside the locker, on the gateway only. It is not used as evidence of item placement and
   there is no ultrasonic inside the locker.
-- Default pins in `.env`: `PI_TRIGGER_PIN=23`, `PI_ECHO_PIN=24`. **Proposed, not yet verified.**
-- The echo line is 5 V: it must go through a divider (e.g. 1 kΩ / 2 kΩ) before the 3.3 V GPIO.
+- Pins in `.env`: `PI_TRIGGER_PIN=23` (pin 16), `PI_ECHO_PIN=24` (pin 18) — **verified on the rig**.
+- The echo line is 5 V: it must go through a divider (e.g. 1 kΩ / 2 kΩ) before the 3.3 V GPIO, and
+  the module needs 5 V on VCC (3.3 V makes it trigger unreliably).
+- Timing uses `lgpio` kernel edge timestamps, a 1 ms trigger, and the median of three triggers.
+  gpiozero's `DistanceSensor` falls back to software PWM on the Pi 5 and intermittently reports
+  `max_distance` (a constant 400 cm) on the same wiring — do not use it here.
+- One trigger often returns several pulses (multipath off a far wall). The **shortest** pulse above
+  the 10 cm floor is the nearest surface, so that is the distance presence uses.
 - Readings below 10 cm or above 4 m are treated as **invalid**, and invalid readings never count as
   "absent"; Commercial Mode exits on confirmed presence and returns only after confirmed absence.
 - Debounce: `PRESENCE_DEBOUNCE_MS`; absence needs `PRESENCE_IDLE_SECONDS` of no presence.
+- Bench readings on the rig (30 Nov): a far wall sat at **125 cm**, stable across 12 reads; the
+  "person" threshold `PRESENCE_DISTANCE_CM=100` kept `confirmed=false` until something was closer.
 
 ### Lighting
 

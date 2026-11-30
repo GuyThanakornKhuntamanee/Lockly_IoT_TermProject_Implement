@@ -14,7 +14,11 @@ from app.schemas import Decision, Detection
         (["umbrella"], "ALLOW", "low", [], Decision.ALLOW),
         (["book", "shirt"], "ALLOW", "low", ["book"], Decision.ALLOW),
         ([], "ALLOW", "low", [], Decision.UNCERTAIN),
-        (["closed bag"], "ALLOW", "low", [], Decision.UNCERTAIN),
+        (["closed bag"], "ALLOW", "low", [], Decision.ALLOW),
+        (["backpack"], "ALLOW", "low", ["backpack"], Decision.ALLOW),
+        (["book"], "ALLOW", "low", ["person"], Decision.ALLOW),
+        (["chair"], "ALLOW", "low", ["chair"], Decision.UNCERTAIN),
+        (["window", "curtain"], "ALLOW", "low", [], Decision.UNCERTAIN),
         (["knife"], "ALLOW", "low", ["knife"], Decision.UNCERTAIN),
         (["book"], "ALLOW", "low", ["backpack"], Decision.UNCERTAIN),
         (["book"], "ALLOW", "low", ["knife"], Decision.UNCERTAIN),
@@ -34,3 +38,17 @@ def test_quality_and_missing_vision_fail_closed():
     vision = VisionResult(detected_items=["book"], decision="ALLOW", risk_level="low", reason="test")
     assert decide(ImageQuality(0, 0, "Dark"), [], vision).reason == "Dark"
     assert decide(ImageQuality(100, 100), [], None).decision is Decision.UNCERTAIN
+
+
+def test_container_is_allowed_with_medium_risk():
+    vision = VisionResult(detected_items=["backpack"], decision="ALLOW", risk_level="low", reason="test")
+    outcome = decide(ImageQuality(100, 100), [], vision)
+    assert outcome.decision is Decision.ALLOW
+    assert outcome.risk_level == "medium"
+
+
+def test_scene_only_photo_is_not_an_allow():
+    vision = VisionResult(detected_items=["chair", "window"], decision="ALLOW", risk_level="low", reason="test")
+    outcome = decide(ImageQuality(100, 100), [], vision)
+    assert outcome.decision is Decision.UNCERTAIN
+    assert "camera" in outcome.reason

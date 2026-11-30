@@ -16,6 +16,33 @@ def test_deposit_happy_path_stores_item(client, service):
     assert "123456" not in str(tx["owner"])  # never store plaintext PINs
 
 
+def test_deposit_confirm_is_retryable_before_lock(client, service):
+    tx_id = _unlock_deposit(client, service, 2.0)
+    assert client.post(f"/api/kiosk/deposit/{tx_id}/measure", headers=KIOSK).status_code == 200
+    first = client.post(
+        f"/api/kiosk/deposit/{tx_id}/confirm",
+        headers=KIOSK,
+        json={"pin": "123456", "confirm": "123456"},
+    )
+    retry = client.post(
+        f"/api/kiosk/deposit/{tx_id}/confirm",
+        headers=KIOSK,
+        json={"pin": "123456", "confirm": "123456"},
+    )
+    assert retry.status_code == 200
+    assert retry.json()["claim_token"] == first.json()["claim_token"]
+    assert retry.json()["recovery_code"] != first.json()["recovery_code"]
+    assert service.active_tx["status"] == "awaiting_closure"
+
+    wrong_pin = client.post(
+        f"/api/kiosk/deposit/{tx_id}/confirm",
+        headers=KIOSK,
+        json={"pin": "654321", "confirm": "654321"},
+    )
+    assert wrong_pin.status_code == 409
+    assert wrong_pin.json()["error"] == "pin_mismatch"
+
+
 def test_ai_reject_blocks_unlock(client, service):
     service.ai.set_outcome("reject")
     tx_id = client.post("/api/kiosk/deposit", headers=KIOSK).json()["id"]
@@ -33,6 +60,27 @@ def test_ai_timeout_is_not_an_approval(client, service):
     assert inspection["decision"] == "uncertain"
     assert inspection["source"] == "unavailable"
     assert client.post(f"/api/kiosk/deposit/{tx_id}/unlock", headers=KIOSK).status_code == 409
+
+
+def test_uncertain_inspection_is_retryable_until_the_attempt_limit(client, service):
+    service.ai.set_outcome("uncertain")
+    tx_id = client.post("/api/kiosk/deposit", headers=KIOSK).json()["id"]
+    attempts = [
+        client.post(f"/api/kiosk/deposit/{tx_id}/inspection?flash_ack=true", headers=KIOSK).json()
+        for _ in range(3)
+    ]
+    assert [item["attempt"] for item in attempts] == [1, 2, 3]
+    assert [item["retryable"] for item in attempts] == [True, True, False]
+    assert all(item["decision"] == "uncertain" for item in attempts)
+    assert service.active_tx["status"] == "inspection_failed"
+
+
+def test_reject_is_not_retryable(client, service):
+    service.ai.set_outcome("reject")
+    tx_id = client.post("/api/kiosk/deposit", headers=KIOSK).json()["id"]
+    inspection = client.post(f"/api/kiosk/deposit/{tx_id}/inspection?flash_ack=true", headers=KIOSK).json()
+    assert inspection["decision"] == "reject"
+    assert inspection["retryable"] is False
 
 
 def test_ack_timeout_enters_recovery_and_never_retries(client, service):

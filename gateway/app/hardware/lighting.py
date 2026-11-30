@@ -84,6 +84,7 @@ class UartLight(LightSensor):
         self.baud = settings.serial_baud
         self.raw_min = 0.0
         self.raw_max = 4095.0
+        self.invert = settings.light_invert
         self._latest: LightReading | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -125,7 +126,7 @@ class UartLight(LightSensor):
         except (json.JSONDecodeError, ValueError):
             log.warning("uart light: unparsable line %r", line[:80])
             return
-        level = raw_to_level(raw_value, self.raw_min, self.raw_max, False)
+        level = raw_to_level(raw_value, self.raw_min, self.raw_max, self.invert)
         self._latest = LightReading(raw_value, level, None if level is None else level < 35, self.source, time.time())
 
     def read(self) -> LightReading:
@@ -140,7 +141,7 @@ class UartLight(LightSensor):
 def build_light(settings: Settings) -> LightSensor:
     if settings.light_source == "uart":
         return UartLight(settings)
-    return MockLight(invert=False)
+    return MockLight(invert=settings.light_invert)
 
 
 class UsbLights:

@@ -18,7 +18,7 @@ from typing import Any, Callable
 from ..ai import AiSimulator, AiUnavailable
 from ..config import Settings
 from ..events import Event, EventBus
-from ..hardware.camera import Camera, Capture
+from ..hardware.camera import Camera, Capture, crop_jpeg, parse_crop
 from ..hardware.lighting import UsbLights
 from ..mqtt import CommandRejected, CommandTimeout, MqttLink
 from ..pricing import Pricing, summarize
@@ -234,13 +234,16 @@ class LockerService:
             tx = self._get_tx(tx_id)
             if tx["status"] not in {"reserved", "inspection_failed"}:
                 raise DomainError(409, "invalid_state", tx["status"])
+            attempts = sum(1 for event in tx.get("events", []) if event.get("type") == "inspection") + 1
             tx["status"] = "inspecting"
             await self._save_tx(tx)
+            rect = parse_crop(self.settings.ai_crop)
+            inspected = crop_jpeg(jpeg, rect) if rect else jpeg
             self.captures_dir.mkdir(parents=True, exist_ok=True)
             capture_name = f"{tx_id}-{int(time.time())}.jpg"
-            (self.captures_dir / capture_name).write_bytes(jpeg)
+            (self.captures_dir / capture_name).write_bytes(inspected)
             try:
-                result = await self.ai.inspect(jpeg)
+                result = await self.ai.inspect(inspected)
             except AiUnavailable as exc:
                 result = {
                     "item_name": None,
@@ -252,10 +255,15 @@ class LockerService:
                     "source": "unavailable",
                 }
             inspection_id = f"IN-{int(time.time() * 1000)}"
+            decision = result["decision"]
+            retryable = decision == "uncertain" and attempts < self.settings.max_inspection_attempts
             inspection = {
                 "id": inspection_id,
                 "tx_id": tx_id,
                 "capture": capture_name,
+                "crop": list(rect) if rect else None,
+                "attempt": attempts,
+                "retryable": retryable,
                 **result,
                 "at": time.time(),
             }
@@ -271,7 +279,7 @@ class LockerService:
             tx["inspection_id"] = inspection_id
             tx["status"] = "ready_to_unlock" if result["decision"] == "allow" else "inspection_failed"
             tx.setdefault("events", []).append(
-                {"at": time.time(), "type": "inspection", "detail": result["decision"]}
+                {"at": time.time(), "type": "inspection", "detail": f"{result['decision']} (attempt {attempts})"}
             )
             await self._save_tx(tx)
             return inspection
@@ -310,6 +318,17 @@ class LockerService:
     async def confirm_deposit(self, tx_id: str, pin: str) -> dict:
         async with self.lock:
             tx = self._get_tx(tx_id)
+            if tx["status"] == "awaiting_closure":
+                owner = tx.get("owner") or {}
+                if not verify_pin(pin, owner.get("pin_hash", ""), self.settings.pin_pepper):
+                    raise DomainError(409, "pin_mismatch", "PIN does not match the pending deposit")
+                claim = tx.get("claim_token")
+                if not claim:
+                    raise DomainError(409, "claim_unavailable", "Pending claim token is unavailable")
+                recovery = secrets.token_hex(4).upper()
+                owner["recovery_hash"] = hash_token(recovery, self.settings.pin_pepper)
+                await self._save_tx(tx)
+                return {"claim_token": claim, "recovery_code": recovery}
             if tx["status"] != "awaiting_confirm":
                 raise DomainError(409, "invalid_state", tx["status"])
             claim = new_token(24)

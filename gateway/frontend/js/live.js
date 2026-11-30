@@ -41,6 +41,34 @@
     timer: null
   };
 
+  function depositSecretKey(txId) {
+    return 'lockly-deposit-secrets-' + txId;
+  }
+
+  function rememberDepositSecrets(txId, secrets) {
+    st.claimToken = secrets.claim_token;
+    st.recoveryCode = secrets.recovery_code;
+    try {
+      window.sessionStorage.setItem(depositSecretKey(txId), JSON.stringify({
+        claim_token: st.claimToken,
+        recovery_code: st.recoveryCode
+      }));
+    } catch (e) { /* in-memory values still support the current page */ }
+  }
+
+  function restoreDepositSecrets(txId) {
+    if (st.claimToken) return true;
+    try {
+      var raw = window.sessionStorage.getItem(depositSecretKey(txId));
+      var saved = raw ? JSON.parse(raw) : null;
+      if (!saved || !saved.claim_token) return false;
+      st.claimToken = saved.claim_token;
+      st.recoveryCode = saved.recovery_code || null;
+      st.claimUrl = st.config.public_base_url + '/claim?t=' + st.claimToken;
+      return true;
+    } catch (e) { return false; }
+  }
+
   function api(path, opts) {
     opts = opts || {};
     var headers = opts.headers || {};
@@ -216,6 +244,21 @@
       if (snap.tx) st.txId = snap.tx.id;
       st.tx = snap.tx;
       var S = C.getState();
+      var status = snap.tx && snap.tx.status;
+      if (S.screen === '07' && !st.unlockPending) {
+        if (status === 'awaiting_placement') S.dep.ack = 'ok';
+        else if (status === 'ready_to_unlock' && S.dep.ack === 'wait') S.dep.ack = 'idle';
+      }
+      if (S.screen === '11' && !st.lockPending) {
+        if ((status === 'awaiting_confirm' || status === 'awaiting_closure') && S.dep.lockAck === 'wait') {
+          S.dep.lockAck = 'fail';
+        }
+        if (status === 'active' && restoreDepositSecrets(snap.tx.id)) {
+          S.dep.lockAck = 'ok';
+          S.dep.doneId = snap.tx.id;
+          C.go('12');
+        }
+      }
       if (snap.tx) {
         var existing = (S.db.tx || []).filter(function (t) { return t.id === snap.tx.id; });
         if (!existing.length) {
@@ -332,12 +375,13 @@
       }
       if (event.type === 'presence.updated') {
         var S = C.getState();
-        // Commercial Mode (screen 40) exits on confirmed presence; the screen's own
-        // grace timer decides when to return after confirmed absence.
-        if (S.screen === '40' && event.data && event.data.confirmed && typeof acts['c-present'] === 'function') {
-          acts['c-present']();
-          return;
+        var confirmed = !!(event.data && event.data.confirmed);
+        // Commercial Mode needs both edges: presence leaves the ads, and confirmed
+        // absence arms its grace timer so the ads come back on their own.
+        if (window.LocklyCommercial && typeof window.LocklyCommercial.setPresence === 'function') {
+          window.LocklyCommercial.setPresence(confirmed ? 'present' : 'absent');
         }
+        if (S.screen === '40' && confirmed) return;   // setPresence already exited the screen
         // Background presence updates must not rebuild an open dialog.
         safeRender();
       }
@@ -640,25 +684,36 @@
   wrap('ai-continue', function (orig) {
     var S = C.getState();
     if (S.demo.ai !== 'approved') { C.toast(C.L('Inspection did not pass', 'ผลตรวจไม่ผ่าน'), 'err'); return; }
-    orig();
+    S.dep.ack = 'wait';
+    S.dep.ackT = true;
+    C.go('07');
+    requestDepositUnlock();
   });
 
-  wrap('unlock-send', function (orig) {
-    if (!st.txId) { orig(); return; }
+  function requestDepositUnlock() {
+    if (!st.txId || st.unlockPending) return;
     var S = C.getState();
+    st.unlockPending = true;
     S.dep.ack = 'wait'; S.dep.ackT = true; C.render();
     api('/api/kiosk/deposit/' + st.txId + '/unlock', { method: 'POST' })
       .then(function () {
+        st.unlockPending = false;
         var s = C.getState();
         s.dep.ack = 'ok';
         C.render();
       })
       .catch(function (err) {
+        st.unlockPending = false;
         var s = C.getState();
         s.dep.ack = err.status === 504 ? 'timeout' : 'fail';
         C.render();
         refreshKiosk();
       });
+  }
+
+  wrap('unlock-send', function (orig) {
+    if (!st.txId) { orig(); return; }
+    requestDepositUnlock();
   });
 
   wrap('w-confirm', function (orig) {
@@ -678,25 +733,86 @@
       });
   });
 
-  wrap('secure-confirm', function () {
-    if (!st.txId) { return; }
+  wrap('pin-next', function (orig) {
     var S = C.getState();
-    S.dep.lockAck = 'wait'; C.render();
+    if ((S.dep.pinStage || 1) === 1) {
+      orig();
+      return;
+    }
+    if (S.dep.pin2.length !== C.CFG.pinLen || S.dep.pin !== S.dep.pin2) {
+      orig();
+      return;
+    }
     api('/api/kiosk/deposit/' + st.txId + '/confirm', {
       method: 'POST',
       json: { pin: S.dep.pin, confirm: S.dep.pin2 }
     }).then(function (secrets) {
-      return api('/api/kiosk/deposit/' + st.txId + '/lock', { method: 'POST' }).then(function (locked) {
-        st.claimToken = secrets.claim_token;
-        st.claimUrl = locked.claim_url;
-        st.recoveryCode = secrets.recovery_code;
-        upsertTx({ id: st.txId, recoveryCode: st.recoveryCode });
-        S.dep.lockAck = 'ok';
-        S.dep.doneId = st.txId;
-        refreshAll().then(function () {
-          C.go('12');
+      rememberDepositSecrets(st.txId, secrets);
+      if (st.tx) st.tx.status = 'awaiting_closure';
+      S.dep.pinErr = '';
+      C.toast(C.L('PIN saved', 'บันทึก PIN แล้ว'));
+      C.go('11');
+      refreshKiosk();
+    }).catch(function (err) {
+      S.dep.pinErr = err.message;
+      C.render();
+      toastErr(err);
+    });
+  });
+
+  function finishDepositLock(locked) {
+    var S = C.getState();
+    st.lockPending = false;
+    st.claimUrl = locked.claim_url || (st.claimToken
+      ? st.config.public_base_url + '/claim?t=' + st.claimToken
+      : null);
+    upsertTx({ id: st.txId, recoveryCode: st.recoveryCode });
+    S.dep.lockAck = 'ok';
+    S.dep.doneId = st.txId;
+    C.go('12');
+    refreshAll();
+  }
+
+  function requestDepositLock() {
+    if (st.lockPending) return;
+    st.lockPending = true;
+    api('/api/kiosk/deposit/' + st.txId + '/lock', { method: 'POST' })
+      .then(finishDepositLock)
+      .catch(function (err) {
+        st.lockPending = false;
+        return refreshKiosk().then(function (snap) {
+          if (snap.tx && snap.tx.status === 'active' && restoreDepositSecrets(st.txId)) {
+            finishDepositLock({ claim_url: null });
+            return;
+          }
+          var S = C.getState();
+          S.dep.lockAck = err.status === 504 ? 'timeout' : 'fail';
+          C.render();
+          toastErr(err);
         });
       });
+  }
+
+  wrap('secure-confirm', function () {
+    if (!st.txId || st.lockPending) return;
+    var S = C.getState();
+    S.dep.lockAck = 'wait'; C.render();
+    var status = st.tx && st.tx.status;
+    if (status === 'active' && restoreDepositSecrets(st.txId)) {
+      finishDepositLock({ claim_url: null });
+      return;
+    }
+    if (status === 'awaiting_closure') {
+      restoreDepositSecrets(st.txId);
+      requestDepositLock();
+      return;
+    }
+    api('/api/kiosk/deposit/' + st.txId + '/confirm', {
+      method: 'POST',
+      json: { pin: S.dep.pin, confirm: S.dep.pin2 }
+    }).then(function (secrets) {
+      rememberDepositSecrets(st.txId, secrets);
+      requestDepositLock();
     }).catch(function (err) {
       S.dep.lockAck = err.status === 504 ? 'timeout' : 'fail';
       C.render();
@@ -706,8 +822,29 @@
   });
 
   wrap('ret-scan-ok', function (orig) {
-    orig();
-    refreshKiosk();
+    var token = null;
+    try {
+      token = st.pickupUrl && new URL(st.pickupUrl, window.location.origin).searchParams.get('t');
+    } catch (e) { token = null; }
+    if (!token) {
+      C.getState().ret.scanState = 'invalid';
+      C.render();
+      C.toast(C.L('Claim this storage and open a pickup pass first', 'รับสิทธิ์รายการฝากและเปิดบัตรรับของก่อน'), 'err');
+      return;
+    }
+    api('/api/kiosk/scan', { method: 'POST', json: { token: token } })
+      .then(function (tx) {
+        st.txId = tx.id;
+        st.tx = tx;
+        upsertTx(mapTx(tx));
+        orig();
+        refreshKiosk();
+      })
+      .catch(function (err) {
+        C.getState().ret.scanState = 'invalid';
+        C.render();
+        toastErr(err);
+      });
   });
 
   wrap('ret-pin-verify', function (orig) {
@@ -1026,11 +1163,14 @@
 
   function hideScaffolding() {
     document.documentElement.classList.add('lockly-live');
+    if (st.config && st.config.mode === 'mock') document.documentElement.classList.add('lockly-mock');
     var style = document.createElement('style');
     style.textContent =
       '.lockly-live #nav-fab,.lockly-live .nav-panel,.lockly-live #demo-fab,' +
       '.lockly-live .demo-panel,.lockly-live .proto-bar,.lockly-live [data-act^="demo-"]' +
       '{display:none!important}' +
+      '.lockly-live.lockly-mock .proto-bar:has([data-act="ret-scan-ok"])' +
+      '{display:flex!important}' +
       /* A live page re-renders when data changes; replaying the entrance animation
          on every render reads as flicker. Keep motion for navigation only. */
       '.lockly-live .reveal{animation:none!important}';

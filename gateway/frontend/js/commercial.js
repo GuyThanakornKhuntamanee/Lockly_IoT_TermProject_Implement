@@ -19,7 +19,7 @@
     loop: true,
     presenceDistanceCm: 100,     /* proposed prototype default */
     presenceDebounceMs: 1000,
-    absenceGraceMs: 15000,
+    absenceGraceMs: 10000,
     exitTransitionMs: 400,
     tapToStart: true,
     audio: false,
@@ -239,8 +239,14 @@
     tapHandler: null, keyHandler: null, visHandler: null,
     ignoreUntil: 0,
     adLang: 'th', cycles: 0,   /* advertisement language: Thai first, flips each loop */
-    presence: 'unknown', absenceAt: 0, graceArmed: false, lastPresenceAt: 0, debTimer: null
+    presence: 'unknown', absenceAt: 0, graceArmed: false, lastPresenceAt: 0, debTimer: null,
+    lastActivityAt: 0
   };
+
+  /* A tap or key press is a sign of life too: it holds the ads back. */
+  function markActivity() { LC.lastActivityAt = Date.now(); }
+  document.addEventListener('pointerdown', markActivity, true);
+  document.addEventListener('keydown', markActivity, true);
 
   function shellEl() { return document.querySelector('[data-commercial]'); }
   /* rewrite a scene's copy for the current advertisement language */
@@ -383,6 +389,8 @@
     window.setTimeout(function () {
       LC.exiting = false;
       if (C.getState().screen === '40') C.go('01');
+      /* Leaving by tap with nobody in front: start the countdown again. */
+      if (LC.presence === 'absent') { LC.absenceAt = Date.now(); LC.graceArmed = true; }
     }, CONFIG.exitTransitionMs);
   }
   function safeToEnter() {
@@ -422,7 +430,7 @@
     if (!CONFIG.enabled || !LC.graceArmed || LC.presence !== 'absent') return;
     if (C.getState().screen === '40') return;
     if (!safeToEnter()) return; /* active interaction holds the grace; re-checked each tick */
-    if (Date.now() - LC.absenceAt >= CONFIG.absenceGraceMs) {
+    if (Date.now() - Math.max(LC.absenceAt, LC.lastActivityAt) >= CONFIG.absenceGraceMs) {
       LC.graceArmed = false;
       C.go('40');
     }

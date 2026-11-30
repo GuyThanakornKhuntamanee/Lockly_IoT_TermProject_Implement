@@ -12,8 +12,16 @@ class ImageQuality:
 
 
 def preprocess(
-    data: bytes, min_brightness: float = 50, min_blur_score: float = 50
+    data: bytes, min_brightness: float = 30, min_blur_score: float = 12
 ) -> tuple[np.ndarray, ImageQuality]:
+    """Decode, downscale and measure quality.
+
+    The thresholds only reject an image that is unusable (near-black or
+    motion-blurred beyond recognition). Ordinary hand-held shots score 40-60 on
+    Laplacian variance, so a high gate would drop good photos before the vision
+    model ever sees them. Tune with real captures via MIN_BRIGHTNESS /
+    MIN_BLUR_SCORE.
+    """
     image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError("OpenCV could not decode image")

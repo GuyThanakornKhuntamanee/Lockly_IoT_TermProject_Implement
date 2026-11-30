@@ -43,6 +43,7 @@ class FakeMqtt:
 def make_settings(**overrides) -> Settings:
     base = dict(
         app_mode="mock",
+        public_base_url="http://127.0.0.1:8000",  # keep cookies non-Secure in tests
         firebase_db_url="",
         kiosk_token="test-kiosk",
         admin_username="admin",

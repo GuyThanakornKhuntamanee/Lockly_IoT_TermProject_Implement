@@ -115,6 +115,8 @@ class PiCamera(Camera):
         self._af_range = getattr(settings, "camera_af_range", "full")
         self._lens_position = float(getattr(settings, "camera_lens_position", 2.7))
         self._af_wait = max(0, int(getattr(settings, "camera_af_wait_ms", 500))) / 1000
+        self._burst_frames = max(1, int(getattr(settings, "camera_burst_frames", 3)))
+        self._burst_delay = max(0, int(getattr(settings, "camera_burst_delay_ms", 120))) / 1000
         self._controls = None
 
     def _apply_focus(self, camera) -> None:
@@ -217,17 +219,38 @@ class PiCamera(Camera):
         if stream == "main":
             self._focus_now()
             self._camera.capture_array("main")  # discard: first frame can be dark/unfocused
-        array = self._camera.capture_array(stream)
-        if stream == "lores":  # YUV420 -> BGR for JPEG
-            frame = cv2.cvtColor(array, cv2.COLOR_YUV2BGR_I420)
+        if stream == "main" and self._burst_frames > 1:
+            frame = self._sharpest_burst()
         else:
-            frame = cv2.cvtColor(array, cv2.COLOR_BGRA2BGR)
+            frame = self._to_bgr(self._camera.capture_array(stream), stream)
         if (frame.shape[1], frame.shape[0]) != size:
             frame = cv2.resize(frame, size)
         ok, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
         if not ok:
             raise CameraError("could not encode camera frame")
         return Capture(jpeg=buffer.tobytes(), width=size[0], height=size[1])
+
+    def _sharpest_burst(self) -> np.ndarray:
+        """Hand-held items move; keep the sharpest frame instead of the first."""
+        assert self._camera is not None
+        best: np.ndarray | None = None
+        best_score = -1.0
+        for index in range(self._burst_frames):
+            if index:
+                time.sleep(self._burst_delay)
+            frame = self._to_bgr(self._camera.capture_array("main"), "main")
+            score = sharpness(frame)
+            if score > best_score:
+                best, best_score = frame, score
+        log.info("burst kept frame with sharpness %.1f", best_score)
+        assert best is not None
+        return best
+
+    @staticmethod
+    def _to_bgr(array: np.ndarray, stream: str) -> np.ndarray:
+        if stream == "lores":  # YUV420 -> BGR for JPEG
+            return cv2.cvtColor(array, cv2.COLOR_YUV2BGR_I420)
+        return cv2.cvtColor(array, cv2.COLOR_BGRA2BGR)
 
 
 def build_camera(settings: Settings) -> Camera:
@@ -236,6 +259,56 @@ def build_camera(settings: Settings) -> Camera:
     if settings.camera_source == "webcam":
         return WebcamCamera()
     return MockCamera()
+
+
+def sharpness(frame: np.ndarray) -> float:
+    """Laplacian variance on a downscaled grey image; higher is sharper."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+    height, width = gray.shape[:2]
+    if width > 640:
+        scale = 640 / width
+        gray = cv2.resize(gray, (640, max(1, round(height * scale))), interpolation=cv2.INTER_AREA)
+    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
+def parse_crop(spec: str) -> tuple[float, float, float, float] | None:
+    """Parse `x,y,w,h` fractions. Returns None when unset or unusable."""
+    text = (spec or "").strip()
+    if not text:
+        return None
+    try:
+        parts = [float(value) for value in text.split(",")]
+    except ValueError:
+        log.warning("AI_CROP %r is not four numbers; sending the full frame", spec)
+        return None
+    if len(parts) != 4:
+        log.warning("AI_CROP %r needs x,y,w,h; sending the full frame", spec)
+        return None
+    x, y, width, height = parts
+    if width <= 0 or height <= 0:
+        return None
+    x = min(max(x, 0.0), 0.99)
+    y = min(max(y, 0.0), 0.99)
+    width = min(width, 1.0 - x)
+    height = min(height, 1.0 - y)
+    return (x, y, width, height)
+
+
+def crop_jpeg(jpeg: bytes, rect: tuple[float, float, float, float]) -> bytes:
+    """Crop the region the inspection should look at; falls back to the original."""
+    array = np.frombuffer(jpeg, dtype=np.uint8)
+    image = cv2.imdecode(array, cv2.IMREAD_COLOR)
+    if image is None:
+        return jpeg
+    x, y, width, height = rect
+    top, left = int(image.shape[0] * y), int(image.shape[1] * x)
+    bottom = min(image.shape[0], top + int(image.shape[0] * height))
+    right = min(image.shape[1], left + int(image.shape[1] * width))
+    if right - left < 64 or bottom - top < 64:
+        log.warning("AI_CROP %r produced a tiny region; sending the full frame", rect)
+        return jpeg
+    ok, buffer = cv2.imencode(".jpg", image[top:bottom, left:right], [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+    return buffer.tobytes() if ok else jpeg
 
 
 def decode_qr(jpeg: bytes) -> str | None:
@@ -276,4 +349,4 @@ def read_upload(data: bytes) -> bytes:
     return data
 
 
-__all__ = ["Camera", "CameraError", "Capture", "build_camera", "decode_qr", "jpeg_size", "read_upload", "encode_png"]
+__all__ = ["Camera", "CameraError", "Capture", "build_camera", "decode_qr", "jpeg_size", "read_upload", "encode_png", "crop_jpeg", "parse_crop", "sharpness"]

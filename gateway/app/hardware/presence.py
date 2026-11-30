@@ -7,6 +7,7 @@ as evidence that an item was placed or that a door is closed.
 from __future__ import annotations
 
 import logging
+import statistics
 import time
 from dataclasses import dataclass
 
@@ -63,8 +64,35 @@ class MockPresence(PresenceSensor):
         return PresenceReading(distance, valid and distance <= 100, valid, self.source, time.time())
 
 
+def pick_pulse_cm(edges: list[tuple[int, int]], min_us: float, max_us: float) -> float | None:
+    """Shortest plausible echo in one trigger window, in cm. None = no echo.
+
+    One trigger often returns several pulses (multipath off a far wall, plus a
+    crosstalk blip at the trigger edge). The nearest surface is the shortest
+    pulse above the 10 cm floor, so that is the one presence cares about.
+    """
+    rises = [ts for level, ts in edges if level == 1]
+    falls = [ts for level, ts in edges if level == 0]
+    widths = []
+    for rise in rises:
+        after = [fall for fall in falls if fall > rise]
+        if after:
+            widths.append((after[0] - rise) / 1000.0)  # ns -> us
+    usable = [width for width in widths if min_us <= width <= max_us]
+    if not usable:
+        return None
+    return round(min(usable) / 58.0, 1)
+
+
 class GpioPresence(PresenceSensor):
-    """HC-SR04 on the Pi header. Echo must go through a divider (5 V -> 3.3 V).
+    """HC-SR04 on the Pi header, timed from lgpio edge timestamps.
+
+    Echo must go through a divider (5 V -> 3.3 V).
+
+    gpiozero's DistanceSensor needs a ~10 us trigger and Python-side timing; on
+    the Pi 5 it falls back to software PWM and intermittently reports "no echo"
+    (max_distance). A 1 ms trigger, kernel timestamps and a median over a few
+    triggers are stable on the same wiring.
 
     An unwired or failed sensor must not look like a person: readings below
     PRESENCE_MIN_CM (default 10 cm) or beyond the sensor's range are reported
@@ -73,27 +101,61 @@ class GpioPresence(PresenceSensor):
 
     source = "gpio"
 
+    SAMPLES = 3
+    TRIGGER_S = 0.001
+    WINDOW_S = 0.06
+    GAP_S = 0.08  # HC-SR04 wants >= 60 ms between measurements
+    MIN_US = 600.0  # 10 cm floor: drops trigger crosstalk
+    MAX_US = 23000.0  # ~4 m
+
     def __init__(self, trigger: int, echo: int, max_distance_m: float = 4.0, min_cm: float = 10.0) -> None:
         try:
-            from gpiozero import DistanceSensor  # noqa: PLC0415 - optional platform dependency
+            import lgpio  # noqa: PLC0415 - optional platform dependency
         except ImportError as exc:
-            raise RuntimeError("gpiozero is not installed on this host") from exc
+            raise RuntimeError("lgpio is not installed on this host") from exc
+        self._lgpio = lgpio
         self.min_cm = min_cm
         self.max_cm = max_distance_m * 100
-        self._sensor = DistanceSensor(echo=echo, trigger=trigger, max_distance=max_distance_m)
+        self.max_us = min(self.MAX_US, self.max_cm * 58.0)
+        self._trigger = trigger
+        self._edges: list[tuple[int, int]] = []
+        self._chip = lgpio.gpiochip_open(0)
+        lgpio.gpio_claim_output(self._chip, trigger, 0)
+        lgpio.gpio_claim_alert(self._chip, echo, lgpio.BOTH_EDGES)
+        self._callback = lgpio.callback(self._chip, echo, lgpio.BOTH_EDGES, self._on_edge)
+
+    def _on_edge(self, chip: int, gpio: int, level: int, ts: int) -> None:
+        self._edges.append((level, ts))
+
+    def _pulse_cm(self) -> float | None:
+        self._edges.clear()
+        self._lgpio.gpio_write(self._chip, self._trigger, 1)
+        time.sleep(self.TRIGGER_S)
+        self._lgpio.gpio_write(self._chip, self._trigger, 0)
+        time.sleep(self.WINDOW_S)
+        return pick_pulse_cm(list(self._edges), self.MIN_US, self.max_us)
 
     def read(self) -> PresenceReading:
-        distance_m = self._sensor.distance
-        distance_cm = None if distance_m is None else round(distance_m * 100, 1)
+        samples = []
+        for _ in range(self.SAMPLES):
+            cm = self._pulse_cm()
+            if cm is not None:
+                samples.append(cm)
+            time.sleep(self.GAP_S)
+        if not samples:
+            return PresenceReading(None, None, False, self.source, time.time())
+        distance_cm = round(statistics.median(samples), 1)
         valid = (
-            distance_cm is not None
-            and VALID_RANGE_CM[0] <= distance_cm <= VALID_RANGE_CM[1]
+            VALID_RANGE_CM[0] <= distance_cm <= VALID_RANGE_CM[1]
             and self.min_cm <= distance_cm <= self.max_cm
         )
         return PresenceReading(distance_cm if valid else None, None, valid, self.source, time.time())
 
     def close(self) -> None:
-        self._sensor.close()
+        try:
+            self._callback.cancel()
+        finally:
+            self._lgpio.gpiochip_close(self._chip)
 
 
 def build_presence(settings: Settings) -> PresenceSensor:

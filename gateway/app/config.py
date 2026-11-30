@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     camera_af_range: Literal["normal", "macro", "full"] = "full"
     camera_lens_position: float = 2.7
     camera_af_wait_ms: int = 500
+    camera_burst_frames: int = 3
+    camera_burst_delay_ms: int = 120
+    ai_crop: str = ""  # "x,y,w,h" as fractions of the frame, e.g. "0.15,0.45,0.7,0.5"
+    max_inspection_attempts: int = 3
     presence_source: Literal["mock", "gpio"] = "mock"
     light_source: Literal["mock", "uart"] = "mock"
     usb_lighting_mode: Literal["screen_only", "usb_power"] = "screen_only"
@@ -62,6 +66,7 @@ class Settings(BaseSettings):
     usb_hub_port: str = "2"
     serial_port: str = ""
     serial_baud: int = 115200
+    light_invert: bool = False
     pi_trigger_pin: int = 23
     pi_echo_pin: int = 24
     presence_distance_cm: float = 100.0

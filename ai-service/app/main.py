@@ -41,6 +41,10 @@ def validate_image(data: bytes, media_type: str | None) -> None:
 
 def create_app(settings: Settings | None = None, pipeline: Pipeline | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+        )
     if settings.mode not in {"mock", "real"}:
         raise ValueError("AI_MODE must be mock or real")
     if settings.gemini_timeout_ms < 1:

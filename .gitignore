@@ -33,3 +33,4 @@ references/
 
 # local agent tooling
 .serena/
+.playwright-mcp/

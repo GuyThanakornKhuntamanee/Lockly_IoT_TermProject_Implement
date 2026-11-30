@@ -84,6 +84,11 @@ CAMERA_AF_MODE=continuous
 CAMERA_AF_RANGE=normal          # full ทำให้ AF ไปล็อกของใกล้ ~15 ซม. แล้วของไกลเบลอ
 CAMERA_LENS_POSITION=2.7        # ใช้เมื่อ manual (2.7≈37ซม., 2.0≈50ซม., 5≈20ซม.)
 CAMERA_AF_WAIT_MS=500
+CAMERA_BURST_FRAMES=3           # best-of-3 stills: keeps the sharpest frame
+CAMERA_BURST_DELAY_MS=120
+AI_CROP=                        # x,y,w,h fractions sent to AI (empty = full frame)
+MAX_INSPECTION_ATTEMPTS=3       # uncertain stays retryable for this many attempts
+AI_TIMEOUT_SECONDS=100          # must exceed GEMINI_TIMEOUT_MS
 PRESENCE_SOURCE=mock            # ยังไม่ต่อ HC-SR04
 LIGHT_SOURCE=mock               # ยังไม่ต่อ KY-018
 USB_LIGHTING_MODE=screen_only
@@ -171,6 +176,11 @@ brightness 114.7, **sharpness 22.7** (เกณฑ์ AI ต้อง ≥50 → 
 | หน้า admin/ฟอร์มกระพริบ, login ส่งรัว | live pages ไม่ sync `lockly-proto-v1` ข้ามแท็บแล้ว (ใช้ server truth) และฟอร์ม login ไม่ยิง API ถ้า email/password ยังไม่ครบ |
 | Countdown ถ่ายรูปค้างที่ 3/2/1 | ตั้งเวลาด้วย `capAt` แบบอิงเวลา และ boot จะรีเซ็ต `dep.cam='counting'` ที่ค้างจากการโหลดหน้าใหม่กลับเป็น idle |
 | AI คืน `uncertain` ตลอด | เช็ค `GEMINI_MODEL` (2.5-flash retired; ใช้ `gemini-3.5-flash`) และคุณภาพภาพ (brightness/sharpness ≥50) |
+| AI ตอบ `Image is too blurry` ทั้งที่ภาพใช้ได้ | gate เดิม blur<50 เข้มเกิน (ภาพมือถือจริงได้ 44) — ตอนนี้ `MIN_BLUR_SCORE=12`, `MIN_BRIGHTNESS=30` เท่านั้นที่ปฏิเสธ |
+| AI คืน `uncertain` เพราะ YOLO เห็น `person` | ลบกฎ `yolo - visible` แล้ว; YOLO ใช้แค่ cross-check ของต้องห้าม/คอนเทนเนอร์ |
+| Gemini `ReadTimeout` แล้วกลายเป็น uncertain | เครือข่ายไป Google ช้าไม่สม่ำเสมอ 3–85 วิ — ตั้ง `GEMINI_TIMEOUT_MS=45000` + `GEMINI_ATTEMPTS=2` และ `AI_TIMEOUT_SECONDS=100` |
+| ภาพถ่ายได้ห้อง/หน้าต่างแล้ว AI ตอบ allow | กล้องเล็งไม่ถึงช่องวางของ — ระบบตอบ `uncertain` ด้วยเหตุ `camera is framing the room` แล้ว; ต้องจัดกล้อง+แสง (Phase 1) |
+| gateway start ไม่ขึ้น `Firebase TransportError` | เครือข่าย hotspot หลุดตอนบูต — สั่ง start ซ้ำได้เลย (state อยู่ใน Firebase) |
 | Pi เริ่ม gateway แล้วได้ mock camera | `.env` เคยเป็น `CAMERA_SOURCE=mock` — แก้แล้ว; อย่าลืม env ตอน launch |
 
 ---

@@ -42,8 +42,15 @@ def mock_inspection(request_id: str, started: float) -> InspectionResponse:
 class Pipeline:
     def __init__(self, settings: Settings):
         self.yolo = YoloService(settings.yolo_model)
+        self.min_brightness = settings.min_brightness
+        self.min_blur_score = settings.min_blur_score
         self.gemini = (
-            GeminiService(settings.gemini_key, settings.gemini_model, settings.gemini_timeout_ms)
+            GeminiService(
+                settings.gemini_key,
+                settings.gemini_model,
+                settings.gemini_timeout_ms,
+                settings.gemini_attempts,
+            )
             if settings.gemini_key else None
         )
         self.capacity = Lock()
@@ -59,7 +66,7 @@ class Pipeline:
         stage = "preprocessing"
         stage_started = perf_counter()
         try:
-            image, quality = preprocess(data)
+            image, quality = preprocess(data, self.min_brightness, self.min_blur_score)
             metrics.preprocessing_ms = elapsed(stage_started)
             if not quality.reason and self.gemini is not None:
                 stage = "yolo"

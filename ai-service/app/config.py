@@ -15,6 +15,9 @@ class Settings:
     gemini_key: str = field(default="", repr=False)
     gemini_model: str = "gemini-2.5-flash"
     gemini_timeout_ms: int = 15_000
+    gemini_attempts: int = 2
+    min_brightness: float = 30.0
+    min_blur_score: float = 12.0
 
     @classmethod
     def from_env(cls):
@@ -26,6 +29,9 @@ class Settings:
             gemini_key=os.getenv("GEMINI_API_KEY", ""),
             gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
             gemini_timeout_ms=int(os.getenv("GEMINI_TIMEOUT_MS", "15000")),
+            gemini_attempts=int(os.getenv("GEMINI_ATTEMPTS", "2")),
+            min_brightness=float(os.getenv("MIN_BRIGHTNESS", "30")),
+            min_blur_score=float(os.getenv("MIN_BLUR_SCORE", "12")),
             max_image_bytes=min(
                 V1_MAX_IMAGE_BYTES, int(os.getenv("MAX_IMAGE_BYTES", V1_MAX_IMAGE_BYTES))
             ),

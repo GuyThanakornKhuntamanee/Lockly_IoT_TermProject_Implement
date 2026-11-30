@@ -35,3 +35,10 @@ def test_sharp_image():
 def test_decoder_failure():
     with pytest.raises(ValueError):
         preprocess(b"invalid")
+
+
+def test_gate_thresholds_are_configurable():
+    image = np.tile([0, 255], (40, 20)).astype(np.uint8)
+    data = encode(image)
+    assert preprocess(data, min_blur_score=10)[1].reason is None
+    assert preprocess(data, min_blur_score=1_000_000)[1].reason == "Image is too blurry"

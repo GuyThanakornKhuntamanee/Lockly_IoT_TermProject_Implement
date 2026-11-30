@@ -29,8 +29,6 @@ sed -i "s|^PUBLIC_BASE_URL=.*|PUBLIC_BASE_URL=$URL|" "$LOCKLY/.env"
 sudo fuser -k 8000/tcp >/dev/null 2>&1 || true
 sleep 2
 cd "$LOCKLY/gateway"
-APP_MODE=real CAMERA_SOURCE=picamera PRESENCE_SOURCE=mock LIGHT_SOURCE=mock \
-AI_SERVICE_URL=http://127.0.0.1:8001 \
 nohup .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 \
   --proxy-headers --forwarded-allow-ips=127.0.0.1 > "$LOCKLY/logs-gateway.txt" 2>&1 &
 sleep 12
