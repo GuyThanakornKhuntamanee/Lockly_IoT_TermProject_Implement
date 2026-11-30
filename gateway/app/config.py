@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     serial_port: str = ""
     serial_baud: int = 115200
     light_invert: bool = False
+    light_raw_min: float = 0.0
+    light_raw_max: float = 4095.0
     pi_trigger_pin: int = 23
     pi_echo_pin: int = 24
     presence_distance_cm: float = 100.0

@@ -5,11 +5,13 @@ from __future__ import annotations
 from app.hardware.lighting import UartLight, raw_to_level
 
 
-def make_sensor(invert: bool = False) -> UartLight:
+def make_sensor(invert: bool = False, raw_min: float = 0.0, raw_max: float = 4095.0) -> UartLight:
     class Settings:
         serial_port = "/dev/null"
         serial_baud = 115200
         light_invert = invert
+        light_raw_min = raw_min
+        light_raw_max = raw_max
 
     return UartLight(Settings())
 
@@ -51,3 +53,14 @@ def test_invert_flips_the_direction():
     sensor._ingest('{"sensor":"light","raw_value":0,"status":"ok"}')
     assert sensor.read().level == 100.0
     assert sensor.read().low_light is False
+
+
+def test_calibrated_span_maps_bright_to_100_and_dark_to_0():
+    # measured on the rig: bright ~946, dark ~2900, higher raw = darker
+    sensor = make_sensor(invert=True, raw_min=946, raw_max=2900)
+    sensor._ingest('{"sensor":"light","raw_value":946,"status":"ok"}')
+    assert sensor.read().level == 100.0
+    assert sensor.read().low_light is False
+    sensor._ingest('{"sensor":"light","raw_value":2900,"status":"ok"}')
+    assert sensor.read().level == 0.0
+    assert sensor.read().low_light is True

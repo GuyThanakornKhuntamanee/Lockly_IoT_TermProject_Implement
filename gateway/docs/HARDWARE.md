@@ -55,7 +55,12 @@ The Pi has no ADC. An ESP32 reads the KY-018 analog output and prints newline JS
   also a strapping pin: a sensor holding it low during reset can stop the board from booting — if
   that happens, move `S` to an ADC1 pin (GPIO32–39) and change `LIGHT_PIN` in the sketch.
 - `raw_value` is a 12-bit ADC count, **not lux**. The gateway stores counts and a calibrated
-  `level` 0–100. If the count *falls* as light rises, set `LIGHT_INVERT=true`; measure on the rig.
+  `level` 0–100. Measured on the rig (ESP32-S3 bridge): **~946–968 fully lit, ~2774–2900 covered**,
+  so **higher count = darker** — the Pi inverts (`LIGHT_INVERT=true`) and calibrates
+  (`LIGHT_RAW_MIN=946`, `LIGHT_RAW_MAX=2900`). `4095 - raw` is the raw brightness only; do not invert
+  twice (once in the firmware and again here).
+- The bridge is an **ESP32-S3**: light on GPIO15 (ADC), UART2 TX on GPIO18 → Pi pin 10 (GPIO15/RX),
+  RX on GPIO4 ← Pi pin 8 (GPIO14/TX) — one-way in practice, common ground required.
 - Invalid lines are dropped. A garbage/absent stream leaves the reading unavailable — never zero.
 
 ### External ultrasonic presence (Commercial Mode)

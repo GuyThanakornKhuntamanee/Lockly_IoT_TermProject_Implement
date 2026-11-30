@@ -82,8 +82,8 @@ class UartLight(LightSensor):
     def __init__(self, settings: Settings) -> None:
         self.port = settings.serial_port
         self.baud = settings.serial_baud
-        self.raw_min = 0.0
-        self.raw_max = 4095.0
+        self.raw_min = settings.light_raw_min
+        self.raw_max = settings.light_raw_max
         self.invert = settings.light_invert
         self._latest: LightReading | None = None
         self._stop = threading.Event()
