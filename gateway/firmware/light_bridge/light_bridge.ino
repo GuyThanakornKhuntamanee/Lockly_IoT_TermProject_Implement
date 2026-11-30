@@ -3,13 +3,14 @@
  *
  * Reads the KY-018 (analog output) and prints one JSON object per line over
  * UART2. No Wi-Fi, no MQTT, no backend: the Raspberry Pi owns all of that.
+ * The same readings are mirrored on USB Serial for bench debugging.
  *
  * Wire:
  *   KY-018 S   -> GPIO15 / D15 (ADC2 channel 3)
  *   KY-018 +   -> 3V3
  *   KY-018 GND -> GND
- *   UART RX2 (GPIO16) <- Raspberry Pi TX (pin 8 / GPIO14)
- *   UART TX2 (GPIO17) -> Raspberry Pi RX (pin 10 / GPIO15)
+ *   UART RX2 (GPIO4)  <- Raspberry Pi TX (pin 8 / GPIO14)   [not used, optional]
+ *   UART TX2 (GPIO18) -> Raspberry Pi RX (pin 10 / GPIO15)
  *   GND -> GND (common ground is required)
  *
  * Protocol (newline-delimited JSON, 115200 8N1):
@@ -28,17 +29,24 @@
 #include <Arduino.h>
 
 constexpr int LIGHT_PIN = 15;
-constexpr int UART_RX_PIN = 4;  // RX2
+constexpr int UART_RX_PIN = 4;   // RX2
 constexpr int UART_TX_PIN = 18;  // TX2
 constexpr uint32_t SAMPLE_INTERVAL_MS = 500;
 constexpr int SAMPLES = 8;
 
 void setup() {
+  // USB Serial Monitor (bench debug only)
+  Serial.begin(115200);
+
+  // UART to the Raspberry Pi
   Serial2.begin(115200, SERIAL_8N1, UART_RX_PIN, UART_TX_PIN);
+
   analogReadResolution(12);
   // ADC 11 dB attenuation gives roughly 0-3.1 V full scale.
   analogSetAttenuation(ADC_11db);
   delay(200);
+
+  Serial.println("Lockly Light Bridge Started");
   Serial2.println("{\"sensor\":\"light\",\"raw_value\":null,\"status\":\"boot\"}");
 }
 
@@ -55,9 +63,11 @@ void loop() {
   }
   if (valid == 0) {
     Serial2.println("{\"sensor\":\"light\",\"raw_value\":null,\"status\":\"error\"}");
+    Serial.println("Light sensor error");
   } else {
     int average = static_cast<int>(total / valid);
     Serial2.printf("{\"sensor\":\"light\",\"raw_value\":%d,\"status\":\"ok\"}\n", average);
+    Serial.printf("Light raw value: %d\n", average);
   }
   delay(SAMPLE_INTERVAL_MS);
 }
