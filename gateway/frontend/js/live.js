@@ -111,6 +111,9 @@
   function safeRender() {
     var S = C.getState();
     if (S && S.modal) return;
+    // Never wipe a field the person is typing in (the admin dashboard polls).
+    var active = document.activeElement;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
     C.render();
   }
 
@@ -410,6 +413,7 @@
       weight: weight,
       temp: temp,
       ultra: presence ? (presence.confirmed ? 'Person present' : 'No person') : null,
+      ultraCm: presence && presence.distance_cm != null ? presence.distance_cm : null,
       imu: s.motion && !s.motion.stale ? (s.motion.value.vibration_score < 0.5 ? 'Normal' : 'Vibration') : null,
       light: light && light.level !== null ? light.level : null,
       lowLight: light ? light.low_light : null,
@@ -1266,6 +1270,13 @@
           st.mqtt = h.services.mqtt;
         }).catch(function () {});
       }, 15000);
+      if (!kioskPage) {
+        // The dashboard has no kiosk stream: poll the overview so the live sensor
+        // snapshot (weight, temperature, presence, light) actually stays live.
+        window.setInterval(function () {
+          if (st.admin) refreshAdmin().catch(function () {});
+        }, 5000);
+      }
       });
     }).catch(function (err) {
       if (window.LOCKLY_LIVE_BOOT) {

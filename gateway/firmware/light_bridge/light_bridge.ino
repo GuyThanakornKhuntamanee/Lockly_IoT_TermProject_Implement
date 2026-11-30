@@ -28,8 +28,8 @@
 #include <Arduino.h>
 
 constexpr int LIGHT_PIN = 15;
-constexpr int UART_RX_PIN = 16;  // RX2
-constexpr int UART_TX_PIN = 17;  // TX2
+constexpr int UART_RX_PIN = 4;  // RX2
+constexpr int UART_TX_PIN = 18;  // TX2
 constexpr uint32_t SAMPLE_INTERVAL_MS = 500;
 constexpr int SAMPLES = 8;
 

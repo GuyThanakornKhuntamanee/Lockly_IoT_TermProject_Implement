@@ -81,7 +81,8 @@
         U.kv([
           [L('Weight', 'น้ำหนัก'), '<span class="num">' + (sen.weight == null ? '—' : sen.weight.toFixed(2) + ' kg') + '</span>'],
           [L('Temperature', 'อุณหภูมิ'), '<span class="num">' + (sen.temp == null ? '—' : sen.temp.toFixed(1) + ' °C') + '</span>'],
-          [L('Presence (external)', 'บุคคลภายนอก'), esc(sen.ultra || '—')],
+          [L('Presence (external)', 'บุคคลภายนอก'), esc(sen.ultra || '—') +
+            (sen.ultraCm != null ? ' <span class="num">· ' + Number(sen.ultraCm).toFixed(1) + ' cm</span>' : '')],
           [L('Freshness', 'ความสด'), esc(freshNote)]
         ]) + (sen.temp != null ? CH.spark(C.SERIES.temp, 'line-2') : '') +
         '<button type="button" class="btn btn-outline btn-sm" data-act="admin-go" data-val="33" data-fk="ov-iot">' + I('activity') + esc(L('Open IoT monitoring', 'เปิดหน้าติดตาม IoT')) + '</button></div>' +
