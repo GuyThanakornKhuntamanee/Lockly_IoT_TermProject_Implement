@@ -203,6 +203,13 @@
     if (snapshot.sensors) {
       st.sensors = snapshot.sensors;
       if (snapshot.sensors.node) st.node = snapshot.sensors.node;
+      // Seed Commercial Mode from the first state read: the SSE only fires on a
+      // presence change, so a freshly loaded kiosk would otherwise sit on
+      // 'unknown' and never start the absence countdown.
+      var pres = snapshot.sensors.presence;
+      if (pres && pres.value && window.LocklyCommercial && typeof window.LocklyCommercial.setPresence === 'function') {
+        window.LocklyCommercial.setPresence(pres.stale ? 'unknown' : (pres.value.confirmed ? 'present' : 'absent'));
+      }
     }
     db.inspections = db.inspections || [];
     db.incidents = db.incidents || [];
