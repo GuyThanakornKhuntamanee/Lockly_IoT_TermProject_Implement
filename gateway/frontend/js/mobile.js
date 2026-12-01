@@ -60,6 +60,9 @@
         U.btn({ label: L('Show Pickup QR', 'แสดง QR รับของ'), act: 'm-go', val: '22', variant: 'primary', size: 'lg', icon: 'qrcode', block: true }) +
         '</div>' +
         '<div class="btn-row">' +
+        U.btn({ label: L('Open payment', 'เปิดชำระเงิน'), act: 'm-scan-pay', variant: 'outline', size: 'lg', icon: 'scan', block: true }) +
+        '</div>' +
+        '<div class="btn-row">' +
         U.btn({ label: L('Details', 'รายละเอียด'), act: 'm-go', val: '21', variant: 'outline', icon: 'eye', block: true }) +
         (shared() ? '' : U.btn({ label: L('Share access', 'แชร์สิทธิ์'), act: 'm-go', val: '23', variant: 'outline', icon: 'share', block: true })) +
         '</div>' +
@@ -137,14 +140,18 @@
       g();
       var tx = owner() || C.activeTx();
       if (!tx) return '<div class="m-main">' + U.empty({ icon: 'qrcode', title: L('No active storage', 'ไม่มีการฝากที่ใช้งาน'), text: L('Claim a deposit first', 'รับสิทธิ์การฝากก่อน') }) + '</div>';
-      if (!S.mobile.qrAt) S.mobile.qrAt = C.vnow();
-      var age = C.vnow() - S.mobile.qrAt;
-      var ttl = C.CFG.pickupTtl;
-      var expired = age > ttl;
+      var liveQr = !!(window.LocklyLive && window.LocklyLive.active);
+      var ttl = liveQr ? window.LocklyLive.pickupTtl : C.CFG.pickupTtl;
+      // Opening the pass always shows a valid QR: a timestamp left over from an
+      // earlier visit starts a new display period instead of "QR expired".
+      if (!S.mobile.qrAt || C.vnow() - S.mobile.qrAt > ttl) S.mobile.qrAt = C.vnow();
       var revoked = !tx.pickup || tx.storage !== 'active';
       var pay = tx.payment === 'paid' ? 'paid' : S.demo.pay;
       var token = tx.pickup || 'PK-revoked';
-      var url = (window.LocklyLive && window.LocklyLive.active ? window.LocklyLive.pickupUrl('https://lockly.demo/p/' + token) : 'https://lockly.demo/p/' + token);
+      var url = (liveQr ? window.LocklyLive.pickupUrl('https://lockly.demo/p/' + token) : 'https://lockly.demo/p/' + token);
+      if (liveQr && url && window.LocklyLive.pickupIssuedAt()) S.mobile.qrAt = window.LocklyLive.pickupIssuedAt();
+      var age = C.vnow() - S.mobile.qrAt;
+      var expired = !liveQr && age > ttl;   // live: rotated automatically, never shown expired
       var state = revoked ? 'revoked' : expired ? 'expired' : S.demo.net === 'offline' ? 'offline' : 'ready';
       return '<div class="m-main has-bar reveal od-stack" style="--od-gap:16px">' +
         '<div class="od-row" style="justify-content:space-between"><h1 class="h2">' + esc(L('Pickup pass', 'บัตรรับของ')) + '</h1>' +
@@ -154,7 +161,7 @@
         '<div class="strong">' + esc(tx.id + ' · ' + L('Locker', 'ตู้') + ' ' + tx.locker) + '</div></div>' + I('qrcode') + '</div>' +
         '<div class="pass-body">' +
         (state === 'ready'
-          ? '<div class="qr-frame" style="padding:18px">' + window.LocklyQR.svg(url, { label: L('Pickup QR', 'QR รับของ') }) + '</div>' +
+          ? (url ? '<div class="qr-frame" style="padding:18px">' + window.LocklyQR.svg(url, { label: L('Pickup QR', 'QR รับของ'), ecc: 'L' }) + '</div>' : '<div class="small" style="padding:48px 12px">' + esc(L('Loading your pickup QR…', 'กำลังโหลด QR รับของ…')) + '</div>') +
             '<div class="small num" data-live="qr-ttl" data-at="' + S.mobile.qrAt + '">' + esc(L('Refreshes in ', 'รีเฟรชใน ')) + esc(C.fmtCountdown(ttl - age)) + '</div>' +
             '<div class="pill-row" style="justify-content:center">' +
             '<span class="chip">' + esc(L('Scan → PIN → pay → collect', 'สแกน → PIN → ชำระ → รับของ')) + '</span></div>' +
@@ -520,6 +527,67 @@
   acts['m-transfer'] = function () { S.modal = 'transfer'; C.render(); };
   acts['m-qr-refresh'] = function () { g(); S.mobile.qrAt = C.vnow(); C.toast(L('Fresh pickup token issued', 'ออกโทเค็นรับของใหม่')); C.render(); };
   acts['m-qr-expand'] = function () { S.modal = 'qrfull'; C.render(); };
+
+  /* Open payment: photograph the payment QR on the kiosk screen and go to that
+     checkout. A file input with capture opens the phone camera and works over
+     plain HTTP on the LAN (live camera APIs require HTTPS). jsQR decodes it. */
+  acts['m-scan-pay'] = function () {
+    var input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.setAttribute('capture', 'environment');
+    input.style.display = 'none';
+    input.addEventListener('change', function () {
+      var file = input.files && input.files[0];
+      if (input.parentNode) input.parentNode.removeChild(input);
+      if (!file) return;
+      C.toast(L('Reading the QR…', 'กำลังอ่าน QR…'));
+      readQrFromPhoto(file, function (text) {
+        var target = paymentTarget(text);
+        if (target) { window.location.href = target; return; }
+        C.toast(text
+          ? L('This QR is not a Lockly payment code', 'QR นี้ไม่ใช่ QR ชำระเงินของ Lockly')
+          : L('No QR found — take the photo closer to the kiosk screen', 'ไม่พบ QR — ถ่ายใหม่ให้ใกล้หน้าจอตู้ขึ้น'), 'err');
+      });
+    });
+    document.body.appendChild(input);
+    input.click();
+  };
+  function paymentTarget(text) {
+    if (!text) return null;
+    try {
+      var u = new URL(text, window.location.href);
+      var session = u.searchParams.get('session');
+      // Stay on the host this phone already reaches the gateway on.
+      if (/\/pay\/?$/.test(u.pathname) && session) {
+        return window.location.origin + '/pay?session=' + encodeURIComponent(session) + '&auto=1';
+      }
+    } catch (e) { /* not a URL */ }
+    return null;
+  }
+  function readQrFromPhoto(file, done) {
+    if (!window.jsQR) { done(null); return; }
+    var src = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(src);
+      var canvas = document.createElement('canvas');
+      var ctx = canvas.getContext('2d', { willReadFrequently: true });
+      var sides = [1600, 1100, 800];
+      for (var i = 0; i < sides.length; i++) {
+        var scale = Math.min(1, sides[i] / Math.max(img.naturalWidth, img.naturalHeight));
+        canvas.width = Math.round(img.naturalWidth * scale);
+        canvas.height = Math.round(img.naturalHeight * scale);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        var data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        var code = window.jsQR(data.data, canvas.width, canvas.height, { inversionAttempts: 'attemptBoth' });
+        if (code && code.data) { done(code.data); return; }
+      }
+      done(null);
+    };
+    img.onerror = function () { URL.revokeObjectURL(src); done(null); };
+    img.src = src;
+  }
   acts['m-receipt'] = function (val) { g(); S.mobile.recId = val; C.go('25'); };
   acts['m-receipt-export'] = function () { C.toast(L('PNG/PDF export is not supported in this prototype — receipt stays on screen.', 'ไม่รองรับการส่งออก PNG/PDF ในต้นแบบนี้ — ใบเสร็จแสดงบนจอเท่านั้น'), 'err'); };
   acts['m-share-open'] = function () { g(); S.mobile.shareNick = ''; S.mobile.shareErr = ''; S.modal = 'share'; C.render(); };
@@ -656,7 +724,7 @@
     var url = (window.LocklyLive && window.LocklyLive.active ? window.LocklyLive.pickupUrl('https://lockly.demo/p/' + (tx ? tx.pickup || 'PK' : 'none')) : 'https://lockly.demo/p/' + (tx ? tx.pickup || 'PK' : 'none'));
     return U.modal('m-qrfull', L('Pickup QR — full screen', 'QR รับของ — เต็มจอ'),
       '<div class="center od-stack" style="--od-gap:12px">' +
-      '<div class="qr-frame" style="padding:24px">' + window.LocklyQR.svg(url, { label: L('Pickup QR', 'QR รับของ') }) + '</div>' +
+      (url ? '<div class="qr-frame" style="padding:24px">' + window.LocklyQR.svg(url, { label: L('Pickup QR', 'QR รับของ'), ecc: 'L' }) + '</div>' : '<div class="small" style="padding:48px 12px">' + esc(L('Loading your pickup QR…', 'กำลังโหลด QR รับของ…')) + '</div>') +
       '<div class="small">' + esc(L('Hold steady for the kiosk scanner', 'ถือนิ่ง ๆ ให้สแกนเนอร์ตู้สแกน')) + '</div></div>',
       U.btn({ label: L('Close', 'ปิด'), act: 'modal-close', variant: 'primary' }));
   };

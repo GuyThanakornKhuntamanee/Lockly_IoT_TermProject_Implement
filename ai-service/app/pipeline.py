@@ -7,7 +7,7 @@ import cv2
 
 from app.config import Settings
 from app.decision import Outcome, decide, uncertain
-from app.gemini_service import GeminiService
+from app.gemini_service import GeminiRateLimited, GeminiService
 from app.preprocessing import preprocess
 from app.schemas import InspectionResponse, Metrics
 from app.yolo_service import YoloService
@@ -50,6 +50,7 @@ class Pipeline:
                 settings.gemini_model,
                 settings.gemini_timeout_ms,
                 settings.gemini_attempts,
+                settings.gemini_fallback_models,
             )
             if settings.gemini_key else None
         )
@@ -63,6 +64,7 @@ class Pipeline:
         detections = []
         vision = None
         quality = None
+        unavailable_reason = None
         stage = "preprocessing"
         stage_started = perf_counter()
         try:
@@ -80,6 +82,13 @@ class Pipeline:
                     raise ValueError("JPEG encoding failed")
                 vision = self.gemini.analyze(jpeg.tobytes(), detections)
                 metrics.gemini_ms = elapsed(stage_started)
+        except GeminiRateLimited:
+            unavailable_reason = "Gemini quota is temporarily unavailable; please retry shortly"
+            setattr(metrics, f"{stage}_ms", elapsed(stage_started))
+            logger.warning("%s", json.dumps({
+                "event": "inspection_stage_failure", "request_id": request_id,
+                "stage": stage, "error_type": "GeminiRateLimited",
+            }))
         except Exception as error:
             setattr(metrics, f"{stage}_ms", elapsed(stage_started))
             logger.warning("%s", json.dumps({
@@ -90,6 +99,10 @@ class Pipeline:
             self.capacity.release()
 
         outcome = decide(quality, detections, vision) if quality else uncertain("Image preprocessing failed")
+        # Preserve an explicit YOLO safety rejection, but explain a Gemini quota
+        # failure truthfully instead of implying that the photograph was unclear.
+        if unavailable_reason and outcome.decision.value == "UNCERTAIN":
+            outcome = uncertain(unavailable_reason)
         metrics.total_ms = elapsed(started)
         logger.info("%s", json.dumps({
             "event": "inspection_completed", "request_id": request_id,

@@ -199,3 +199,25 @@ def test_claim_is_owner_scoped_and_shares_are_revocable(client, service):
     assert client.get("/api/owner/storage", headers={"Authorization": f"Bearer {shared_token}"}).status_code == 200
 
 
+
+
+def test_reinspection_after_allow_replaces_the_approval(client, service):
+    """Going back to the camera after an ALLOW must re-inspect, not 409.
+
+    The new photo's verdict is the one that counts: a reject there blocks unlock.
+    """
+    service.ai.set_outcome("allow")
+    tx_id = client.post("/api/kiosk/deposit", headers=KIOSK).json()["id"]
+    first = client.post(f"/api/kiosk/deposit/{tx_id}/inspection?flash_ack=true", headers=KIOSK)
+    assert first.json()["decision"] == "allow"
+    assert service.active_tx["status"] == "ready_to_unlock"
+
+    service.ai.set_outcome("reject")
+    again = client.post(f"/api/kiosk/deposit/{tx_id}/inspection?flash_ack=true", headers=KIOSK)
+    assert again.status_code == 200
+    assert again.json()["decision"] == "reject"
+    assert again.json()["attempt"] == 2
+    assert service.active_tx["status"] == "inspection_failed"
+    refusal = client.post(f"/api/kiosk/deposit/{tx_id}/unlock", headers=KIOSK)
+    assert refusal.status_code == 409
+    assert refusal.json()["error"] == "inspection_required"

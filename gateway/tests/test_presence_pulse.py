@@ -30,3 +30,36 @@ def test_no_echo_means_none_not_four_metres():
 def test_pulses_outside_the_range_are_dropped():
     assert pulse([(1, 0), (0, 500_000)]) is None  # 8.6 cm
     assert pulse([(1, 0), (0, 30_000_000)]) is None  # 517 cm
+
+
+# Bench capture 2026-12-01: TRIG leaking into ECHO gave a pulse that tracked the
+# trigger width (500 us -> 308 us, 1000 us -> 790 us, 2000 us -> 1815 us), so
+# the old code reported a steady ~13 cm "person" from a sensor measuring nothing.
+TRIG_RISE, TRIG_FALL = 1_000_000_000, 1_001_000_000  # 1 ms trigger, ns timestamps
+
+
+def test_pulse_that_starts_while_trigger_is_high_is_crosstalk():
+    leaked = [(1, TRIG_RISE + 210_000), (0, TRIG_RISE + 1_000_000)]  # 790 us, inside the trigger
+    assert pick_pulse_cm(leaked, MIN_US, MAX_US) == 13.6  # what the old code reported
+    assert pick_pulse_cm(leaked, MIN_US, MAX_US, TRIG_FALL) is None
+
+
+def test_real_echo_after_trigger_fall_still_measures():
+    echo = [(1, TRIG_FALL + 450_000), (0, TRIG_FALL + 450_000 + 2_900_000)]  # 2.9 ms = 50 cm
+    assert pick_pulse_cm(echo, MIN_US, MAX_US, TRIG_FALL) == 50.0
+
+
+def test_crosstalk_does_not_hide_a_real_echo_in_the_same_window():
+    edges = [
+        (1, TRIG_RISE + 210_000), (0, TRIG_RISE + 1_000_000),          # leaked
+        (1, TRIG_FALL + 450_000), (0, TRIG_FALL + 450_000 + 2_900_000),  # real 50 cm
+    ]
+    assert pick_pulse_cm(edges, MIN_US, MAX_US, TRIG_FALL) == 50.0
+
+
+def test_crosstalk_rises_counts_only_edges_before_the_fall():
+    from app.hardware.presence import crosstalk_rises
+
+    edges = [(1, TRIG_RISE + 210_000), (0, TRIG_FALL), (1, TRIG_FALL + 450_000)]
+    assert crosstalk_rises(edges, TRIG_FALL) == 1
+    assert crosstalk_rises(edges, None) == 0

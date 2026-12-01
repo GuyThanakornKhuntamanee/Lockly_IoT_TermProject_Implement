@@ -41,7 +41,11 @@ async def login(body: AdminLogin, request: Request, response: Response) -> dict:
         httponly=True,
         samesite="lax",
         max_age=8 * 3600,
-        secure=settings.public_base_url.startswith("https"),
+        # The public tunnel can use HTTPS while the on-site Admin screen is
+        # deliberately opened over a private-LAN HTTP address.  A Secure cookie
+        # is ignored by browsers on that HTTP address, which prevents all live
+        # Admin API requests (including GPIO sensor values) from authenticating.
+        secure=request.url.scheme == "https",
     )
     return {"user": body.username, "expires_in": 8 * 3600}
 
@@ -140,6 +144,12 @@ async def resolve_recovery(request: Request, _: dict = Depends(require_admin)) -
 async def cancel_session(request: Request, _: dict = Depends(require_admin)) -> dict:
     """Clear a stuck reservation that never reached storage."""
     return await service(request).admin_cancel_session()
+
+
+@router.post("/demo/reset")
+async def demo_reset(request: Request, _: dict = Depends(require_admin)) -> dict:
+    """Admin-only: end the current storage and make locker 01 available."""
+    return await service(request).admin_demo_reset()
 
 
 @router.get("/health")

@@ -33,12 +33,12 @@
         '</div>' +
         '<div class="od-stack center" style="--od-gap:16px">' +
         '<div class="cam-frame" style="max-width:520px;width:100%">' +
-        (offline
+        ((window.LocklyLive && window.LocklyLive.scanPreview && window.LocklyLive.scanPreview()) || (offline
           ? '<div class="od-stack center" style="position:relative;color:#F8FAFC">' + I('camera') +
             '<div class="strong">' + esc(L('Camera unavailable', 'กล้องใช้งานไม่ได้')) + '</div>' +
             '<div class="small" style="color:#CBD5E1">' + esc(L('Network offline — scanner cannot validate', 'เครือข่ายออฟไลน์ — สแกนไม่สามารถตรวจสอบได้')) + '</div></div>'
           : '<div class="cam-guide"></div><div class="scanline"></div>' +
-            '<span class="caption" style="position:absolute;bottom:12px;color:#CBD5E1">' + esc(L('Align the QR inside the frame', 'วาง QR ให้อยู่ในกรอบ')) + '</span>') +
+            '<span class="caption" style="position:absolute;bottom:12px;color:#CBD5E1">' + esc(L('Align the QR inside the frame', 'วาง QR ให้อยู่ในกรอบ')) + '</span>')) +
         '</div>' +
         (inv ? U.banner({ kind: 'danger', title: L('Invalid pickup code', 'โค้ดไม่ถูกต้อง'), text: esc(L('Token is invalid, expired, revoked, or already used. Rescan a fresh QR.', 'โทเค็นไม่ถูกต้อง หมดอายุ ถูกเพิกถอน หรือใช้แล้ว สแกน QR ใหม่')) }) : '') +
         U.protoBar([
@@ -106,9 +106,12 @@
       if (!tx) return '<div class="reveal">' + U.empty({ icon: 'inbox', title: L('No storage found', 'ไม่พบการฝาก'), text: L('Scan a valid pickup QR to continue', 'สแกน QR ที่ถูกต้องเพื่อดำเนินการ') }) + '</div>';
       if (!S.ret.quoteAt) S.ret.quoteAt = C.vnow();
       var quoteHours = C.hoursBetween(tx.depositedAt, C.vnow());
-      var quoted = C.feeFor(tx.weight, quoteHours);
-      var paid = tx.payment === 'paid' || S.demo.pay === 'paid';
-      var frozen = tx.billingEnd ? C.feeFor(tx.weight, C.hoursBetween(tx.depositedAt, tx.billingEnd)) : quoted;
+      var serverFee = window.LocklyLive && window.LocklyLive.quoteFee ? window.LocklyLive.quoteFee() : null;
+      var quoted = serverFee || C.feeFor(tx.weight, quoteHours);
+      if (serverFee) tx = Object.assign({}, tx, { weight: serverFee.kg });
+      var livePaid = window.LocklyLive && window.LocklyLive.serverPaid ? window.LocklyLive.serverPaid() : null;
+      var paid = livePaid != null ? livePaid : (tx.payment === 'paid' || S.demo.pay === 'paid');
+      var frozen = serverFee || (tx.billingEnd ? C.feeFor(tx.weight, C.hoursBetween(tx.depositedAt, tx.billingEnd)) : quoted);
       var expMs = S.ret.quoteAt + C.CFG.payTtl - C.vnow();
       return '<div class="reveal split">' +
         '<div class="od-stack" style="--od-gap:16px">' + retStepper('15') +
@@ -122,7 +125,7 @@
           [L('Base fee', 'ค่าฐาน'), '<span class="num">' + esc(C.fmtMoney(quoted.base)) + '</span>'],
           [L('Duration', 'ระยะเวลา'), '<span class="num" data-live="elapsed">' + esc(C.fmtDur(tx.depositedAt ? C.vnow() - tx.depositedAt : 0)) + '</span>'],
           [L('× Recorded weight', '× น้ำหนักที่บันทึก'), '<span class="num">' + esc(C.fmtKg(tx.weight)) + '</span>'],
-          [L('× Rate', '× อัตรา'), '<span class="num">' + esc(C.fmtMoney(C.CFG.rate) + '/kg/h') + '</span>'],
+          [L('× Rate', '× อัตรา'), '<span class="num">' + esc(C.fmtMoney(quoted.rate) + '/kg/h') + '</span>'],
           [L('Estimated total', 'ประมาณการรวม'), '<span class="strong num" style="font-size:22px">' + esc(C.fmtMoney(paid ? frozen.total : quoted.total)) + '</span>']
         ]) +
         '<div class="small muted">' + esc(L('Rate snapshot is immutable for this storage', 'อัตราที่บันทึกไว้คงที่สำหรับการฝากนี้')) + '</div></div>' +
@@ -134,7 +137,8 @@
     footer: function () {
       g();
       var tx = C.activeTx();
-      var paid = tx && (tx.payment === 'paid' || S.demo.pay === 'paid');
+      var livePaid = window.LocklyLive && window.LocklyLive.serverPaid ? window.LocklyLive.serverPaid() : null;
+      var paid = tx && (livePaid != null ? livePaid : (tx.payment === 'paid' || S.demo.pay === 'paid'));
       return '<div class="action-bar">' +
         U.btn({ label: L('Back', 'กลับ'), act: 'ret-back-pin', variant: 'ghost', icon: 'chevL' }) +
         '<span class="grow"></span>' +
@@ -154,8 +158,11 @@
       var pay = tx.payment === 'paid' ? 'paid' : S.demo.pay;
       if (!S.ret.quoteAt) S.ret.quoteAt = C.vnow();
       var hours = C.hoursBetween(tx.depositedAt, tx.billingEnd || C.vnow());
-      var quoted = tx.payment === 'paid' ? tx.fee : C.feeFor(tx.weight, hours);
-      var url = 'https://lockly.demo/pay/PS-' + tx.id.slice(3);
+      var quoted = (window.LocklyLive && window.LocklyLive.quoteFee && window.LocklyLive.quoteFee()) ||
+        (tx.payment === 'paid' && tx.fee ? tx.fee : C.feeFor(tx.weight, hours));
+      // Live: the gateway's checkout URL; the prototype URL is not a real page.
+      var url = (window.LocklyLive && window.LocklyLive.active && window.LocklyLive.checkoutUrl && window.LocklyLive.checkoutUrl()) ||
+        'https://lockly.demo/pay/PS-' + tx.id.slice(3);
       var left = S.ret.quoteAt + C.CFG.payTtl - C.vnow();
       if (pay === 'paid' && S.ret.paidAdv !== true) {
         S.ret.paidAdv = true;
@@ -198,7 +205,6 @@
                 U.btn({ label: L('Get new quote', 'ขอใบเสนอราคาใหม่'), act: 'ret-pay-retry', variant: 'primary', icon: 'refresh' }) +
                 U.btn({ label: L("I've completed payment — check status", 'ฉันชำระเงินแล้ว — ตรวจสอบสถานะ'), act: 'ret-pay-check', variant: 'outline', icon: 'check' }) + '</div>'
               : '<div class="btn-row" style="justify-content:center;flex-wrap:wrap">' +
-                U.btn({ label: L('Open mock checkout on phone', 'เปิดชำระเงินบนมือถือ'), act: 'ret-open-checkout', variant: 'primary', icon: 'phone' }) +
                 U.btn({ label: L("I've completed payment — check status", 'ฉันชำระเงินแล้ว — ตรวจสอบสถานะ'), act: 'ret-pay-check', variant: 'outline', icon: 'check' }) + '</div>' +
                 U.protoBar([
                   { label: L('Simulate failure', 'จำลองล้มเหลว'), act: 'ret-pay-fail', variant: 'outline' },
@@ -246,7 +252,13 @@
         (paidFail ? U.banner({ kind: 'warn', title: L('Payment preserved — unlock failed', 'เก็บหลักฐานชำระไว้ — ปลดล็อกไม่สำเร็จ'), text: esc(L('You will not be charged again. Retry unlock after reconciliation.', 'คุณจะไม่ถูกคิดเงินซ้ำ ลองปลดล็อกใหม่หลังตรวจสอบสถานะ')) }) : '') +
         (ack === 'fail' || ack === 'timeout' ? U.banner({ kind: 'danger', title: L('Unlock failed', 'ปลดล็อกไม่สำเร็จ'), text: esc(L('Stay paid. Safe retry only after command and device state reconcile.', 'สถานะชำระคงอยู่ ลองใหม่ได้อย่างปลอดภัยเมื่อสถานะตรงกัน')) }) : '') +
         (removal === 'partial' ? U.banner({ kind: 'info', text: esc(L('Partial removal detected — do not close the door yet.', 'ตรวจพบนำออกบางส่วน — ยังปิดประตูไม่ได้')) }) : '') +
-        (ack === 'ok' && removal !== 'removed'
+        (window.LocklyLive && window.LocklyLive.active && ack === 'ok'
+          ? U.banner({ kind: S.ret.secErr ? 'danger' : 'info',
+              title: S.ret.secErr ? L('Not finished yet', 'ยังไม่เสร็จ') : L('Take your item, then close the door', 'นำของออก แล้วปิดประตู'),
+              text: esc(S.ret.secErr || L('Press the button once: the scale checks the locker is empty, then it locks and shows your receipt.',
+                'กดปุ่มครั้งเดียว: ระบบจะตรวจน้ำหนักว่าตู้ว่าง แล้วล็อกตู้และแสดงใบเสร็จ')) })
+          : '') +
+        (!(window.LocklyLive && window.LocklyLive.active) && ack === 'ok' && removal !== 'removed'
           ? U.protoBar([{ label: removal === 'none' ? L('Remove item (simulate sensors)', 'นำของออก (จำลองเซ็นเซอร์)') : L('Item fully out — stable', 'นำออกหมดแล้ว — คงที่'), act: 'ret-remove', variant: 'primary', icon: 'package' }])
           : '') +
         (ack === 'fail' || ack === 'timeout' ? U.protoBar([{ label: L('Reconcile & retry unlock', 'ตรวจสอบและลองปลดล็อกใหม่'), act: 'ret-unlock', variant: 'outline' }]) : '') +
@@ -256,6 +268,12 @@
     footer: function () {
       g();
       var ack = S.ret.unlock, removal = S.ret.removal;
+      if (window.LocklyLive && window.LocklyLive.active && ack === 'ok') {
+        var busy = !!S.ret.secBusy;
+        return '<div class="action-bar"><span class="grow"></span>' +
+          U.btn({ label: busy ? L('Checking & locking…', 'กำลังตรวจสอบและล็อก…') : L('Item out & door closed', 'นำของออกและปิดประตูแล้ว'),
+            act: busy ? 'noop' : 'ret-secure', variant: 'primary', size: 'lg', icon: 'lock', loading: busy, disabled: busy }) + '</div>';
+      }
       return '<div class="action-bar">' +
         U.btn({ label: L('Back', 'กลับ'), act: 'ret-back-billing', variant: 'ghost', icon: 'chevL', disabled: ack === 'ok', reason: ack === 'ok' ? L('Physical flow started', 'เริ่มขั้นตอนทางกายภาพแล้ว') : null }) +
         '<span class="grow"></span>' +
@@ -313,6 +331,8 @@
       g();
       var tx = S.db.tx.find(function (t) { return t.id === S.ret.doneId; }) || S.db.tx.find(function (t) { return t.storage === 'completed'; });
       if (!tx) return '<div class="reveal">' + U.empty({ icon: 'inbox', title: L('No receipt found', 'ไม่พบใบเสร็จ') }) + '</div>';
+      if (!S.ret.returnAt) S.ret.returnAt = C.vnow();
+      var leftS = Math.max(0, Math.ceil((15000 - (C.vnow() - S.ret.returnAt)) / 1000));
       return '<div class="reveal split">' +
         '<div class="od-stack" style="--od-gap:16px">' +
         '<div class="success-check">' + I('check') + '</div>' +
@@ -320,7 +340,7 @@
         '<div style="max-width:280px">' + illo.receipt() + '</div>' +
         '<p class="lead">' + esc(L('Your receipt is also saved in My Storage history on your phone.', 'ใบเสร็จของคุณถูกบันทึกในประวัติรายการของฉันบนโทรศัพท์ด้วย')) + '</p>' +
         '<div class="well card-tight center">' + '<span class="small">' + esc(L('Returning to welcome in', 'กลับหน้าแรกใน')) + ' </span>' +
-        '<span class="clock num strong" data-live="return15">' + esc('15s') + '</span></div>' +
+        '<span class="clock num strong" data-live="return15">' + esc(leftS + 's') + '</span></div>' +
         '</div>' +
         '<div class="od-stack" style="--od-gap:14px">' + U.receiptBody(tx) +
         U.banner({ kind: 'info', text: esc(L('Receipt records simulated payment — not bank transfer evidence.', 'ใบเสร็จบันทึกการชำระแบบจำลอง — ไม่ใช่หลักฐานการโอนเงินจริง')) }) +
@@ -500,9 +520,9 @@
     C.go('19');
     window.setTimeout(function () {
       g();
-      if (S.screen === '19') { resetRet(); C.go('02'); }
+      if (S.screen === '19') { resetRet(); C.go('01'); }
     }, 15000);
   };
-  acts['ret-end'] = function () { resetRet(); C.go('02'); };
+  acts['ret-end'] = function () { resetRet(); C.go('01'); };
 
 })();

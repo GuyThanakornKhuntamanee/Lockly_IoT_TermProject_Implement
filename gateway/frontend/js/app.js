@@ -673,7 +673,7 @@
     });
     C.$$('[data-live="qr-ttl"]').forEach(function (el) {
       var at = parseInt(el.getAttribute('data-at'), 10);
-      var left = C.CFG.pickupTtl - (now - at);
+      var left = (window.LocklyLive && window.LocklyLive.active ? window.LocklyLive.pickupTtl : C.CFG.pickupTtl) - (now - at);
       el.textContent = L('Refreshes in ', 'รีเฟรชใน ') + C.fmtCountdown(left);
       if (left <= 0) { S.mobile.qrAt = now; C.render(); }
     });
@@ -681,6 +681,9 @@
       var at = S.ret && S.ret.returnAt ? S.ret.returnAt : now;
       var left = Math.max(0, 15000 - (now - at));
       el.textContent = Math.ceil(left / 1000) + 's';
+      if (left <= 0 && S.screen === '19' && S.ret && S.ret.returnAt && window.LocklyActs && window.LocklyActs['ret-end']) {
+        window.LocklyActs['ret-end']();
+      }
     });
     C.$$('[data-live="clock"]').forEach(function (el) { el.textContent = C.fmtTime(now); });
 

@@ -173,7 +173,7 @@
         [L('Deposited', 'ฝากเมื่อ'), C.fmtDateTime(tx.depositedAt)],
         [L('Billing starts', 'เริ่มคิดค่าบริการ'), esc(L('after secure deposit', 'หลังฝากสำเร็จ'))],
         fee ? [L('Fee terms', 'เงื่อนไขค่าบริการ'),
-          esc(C.fmtMoney(fee.base) + ' + ' + fee.kg + ' kg × ' + fee.hours + ' h × ' + C.fmtMoney(fee.rate) + '/kg/h')] : [L('Fee', 'ค่าบริการ'), '—'],
+          esc(C.fmtMoney(fee.base) + ' + ' + C.fmtKg(fee.kg) + ' × ' + fee.hours + ' h × ' + C.fmtMoney(fee.rate) + '/kg/h')] : [L('Fee', 'ค่าบริการ'), '—'],
         [L('Estimated total', 'ประมาณการรวม'), '<span class="num">' + esc(fee ? C.fmtMoney(fee.total) : '—') + '</span>']
       ]) + '</div>' +
       (o.foot ? '<div class="ticket-foot">' + o.foot + '</div>' : '') + '</div>';
@@ -199,7 +199,7 @@
       '<div class="ticket-perf"></div>' +
       kv([
         [L('Base fee', 'ค่าฐาน'), '<span class="num">' + esc(C.fmtMoney(f.base)) + '</span>'],
-        [L('Storage fee', 'ค่าจัดเก็บ'), '<span class="num">' + esc(f.kg + ' kg × ' + f.hours + ' h × ' + C.fmtMoney(f.rate)) + '</span>'],
+        [L('Storage fee', 'ค่าจัดเก็บ'), '<span class="num">' + esc(C.fmtKg(f.kg != null ? f.kg : tx.weight) + ' × ' + f.hours + ' h × ' + C.fmtMoney(f.rate)) + '</span>'],
         [L('Total paid (simulated)', 'รวมที่ชำระ (จำลอง)'), '<span class="strong num" style="font-size:20px">' + esc(C.fmtMoney(f.total)) + '</span>']
       ]) + '</div>' +
       '<div class="ticket-foot"><span class="caption">' + esc(L('Not bank transfer evidence', 'ไม่ใช่หลักฐานการโอนเงิน')) + '</span>' +

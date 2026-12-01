@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.gemini_service import VisionResult
+from app.gemini_service import GeminiRateLimited, VisionResult
 from app.main import create_app
 from app.pipeline import Pipeline
 from app.schemas import Decision, Detection
@@ -106,3 +106,10 @@ def test_busy_pipeline_is_closed(pipeline, sharp):
     assert result.decision is Decision.UNCERTAIN
     assert "busy" in result.reason
     pipeline.yolo.detect.assert_not_called()
+
+
+def test_rate_limited_gemini_reports_quota_not_photo_quality(pipeline, sharp):
+    pipeline.gemini.analyze.side_effect = GeminiRateLimited("quota")
+    result = pipeline.inspect(sharp, "quota-trace", perf_counter())
+    assert result.decision is Decision.UNCERTAIN
+    assert "quota" in result.reason.lower()

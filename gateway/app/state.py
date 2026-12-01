@@ -40,9 +40,15 @@ class Registry:
     light: Reading | None = None
     last_alert: Reading | None = None
     node: NodeLink = field(default_factory=NodeLink)
+    # Bumped when a reading's value changes; the UI publisher pushes a snapshot
+    # only then (plus a 2 s heartbeat), not on every identical re-read.
+    version: int = 0
 
     def set(self, name: str, value: Any, source: str) -> None:
+        previous = getattr(self, name, None)
         setattr(self, name, Reading(value=value, at=time.time(), source=source))
+        if not isinstance(previous, Reading) or previous.value != value or previous.source != source:
+            self.version += 1
 
     def get(self, name: str, stale_after: float) -> dict | None:
         reading = getattr(self, name, None)

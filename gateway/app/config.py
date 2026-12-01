@@ -64,6 +64,16 @@ class Settings(BaseSettings):
     usb_lighting_mode: Literal["screen_only", "usb_power"] = "screen_only"
     usb_hub_location: str = "1"
     usb_hub_port: str = "2"
+    # uhubctl lives in /usr/sbin (not on the service user's PATH) and needs root.
+    uhubctl_path: str = "/usr/sbin/uhubctl"
+    uhubctl_sudo: bool = True
+    # Automatic USB lamp control from the KY-018 level (0 = dark, 100 = bright).
+    # Two thresholds (hysteresis) so the lamp lighting the sensor cannot make it
+    # flicker; each change must hold for usb_light_hold_seconds.
+    usb_light_auto: bool = False
+    usb_light_on_below: float = 35.0
+    usb_light_off_above: float = 45.0
+    usb_light_hold_seconds: float = 3.0
     serial_port: str = ""
     serial_baud: int = 115200
     light_invert: bool = False
@@ -84,6 +94,13 @@ class Settings(BaseSettings):
     min_item_weight_kg: float = 0.05
     weight_stable_window: int = 5
     weight_stable_tolerance_kg: float = 0.03
+    # Anti-tamper check right before the deposit lock: the stable weight then
+    # must match the recorded weight within max(kg, pct% of recorded).
+    lock_weight_tolerance_kg: float = 0.1
+    lock_weight_tolerance_pct: float = 10.0
+    # A deposit that never unlocked the door (photo / AI result) and sees no
+    # action for this long is cancelled so the locker becomes available again.
+    reservation_idle_seconds: int = 180
     pin_max_attempts: int = 5
     pin_lockout_seconds: int = 30
     pickup_token_ttl_seconds: int = 120

@@ -95,8 +95,12 @@
     var base = Number(c.base), rate = Number(c.rate);
     if (isNaN(base)) base = CFG.base;
     if (isNaN(rate)) rate = CFG.rate;
-    var total = base + kg * hours * rate;
-    return { base: base, rate: rate, kg: kg, hours: Math.round(hours * 100) / 100, total: Math.round(total * 100) / 100 };
+    // Same rule as gateway/app/pricing.py: half-hour blocks rounded up
+    // (minimum one), base + rate x kg x hours, in satang rounded half-up.
+    var halves = Math.max(1, Math.ceil(Math.max(0, hours) * 2 - 1e-9));
+    var baseS = Math.round(base * 100), rateS = Math.round(rate * 100);
+    var totalS = baseS + Math.floor(rateS * (Number(kg) || 0) * halves / 2 + 0.5);
+    return { base: base, rate: rate, kg: kg, hours: halves / 2, total: totalS / 100 };
   }
   function hoursBetween(a, b) { return Math.max(0, (b - a) / 3600000); }
 

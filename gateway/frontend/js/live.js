@@ -120,8 +120,10 @@
   var ITEM_KEYS = { backpack: 'backpack', 'laptop sleeve': 'sleeve', sleeve: 'sleeve', 'gym bag': 'gym', documents: 'docs', docs: 'docs', groceries: 'grocery', grocery: 'grocery', 'motorcycle helmet': 'helmet', helmet: 'helmet', raincoat: 'coat', coat: 'coat', phone: 'phone' };
 
   function itemKey(name) {
-    if (!name) return 'backpack';
-    return ITEM_KEYS[String(name).toLowerCase()] || 'backpack';
+    if (!name) return C.L('Item', 'สิ่งของ');
+    // Known prototype items keep their translated label; anything else the AI
+    // named is shown as written (C.itemName falls back to the raw key).
+    return ITEM_KEYS[String(name).toLowerCase()] || String(name);
   }
 
   function mapStorage(status) {
@@ -157,7 +159,7 @@
       locker: '01',
       item: itemKey(item.name),
       itemLabel: item.name || null,
-      weight: item.weight_kg || 0,
+      weight: item.weight_kg || t.weight_kg || 0,
       depositedAt: depositMs,
       retrievedAt: endMs,
       billingEnd: endMs,
@@ -166,13 +168,15 @@
       payment: payment.status === 'paid' ? 'paid' : (payment.status === 'pending' ? 'pending' : (payment.status === 'expired' ? 'expired' : 'unpaid')),
       paidAt: payment.paid_at ? payment.paid_at * 1000 : null,
       inspection: mapInspection(item.ai && item.ai.decision),
-      claim: t.owner && t.owner.claimed_at ? 'claimed' : 'pending',
+      claim: (t.owner && t.owner.claimed_at) || t.claimed ? 'claimed' : 'pending',
       access: t.owner && t.owner.claimed_at ? 'claimed' : 'closed',
       pin: null,
       recoveryCode: null,
       pickup: t.status === 'active' ? 'live' : null,
       claimTok: t.id === st.txId && st.claimToken ? st.claimToken : null,
-      day: 0,
+      // Days ago (0 = today, local time).  Admin "today"/"week" filters and
+      // the overview's deposits-today count read this.
+      day: depositMs ? Math.max(0, Math.round((new Date().setHours(0, 0, 0, 0) - new Date(depositMs).setHours(0, 0, 0, 0)) / 86400000)) : 0,
       events: (t.events || []).map(function (e) {
         return { at: e.at * 1000, kind: e.type, msg: e.detail || e.type };
       }),
@@ -192,6 +196,11 @@
     }
     if (snapshot.locker) {
       var status = snapshot.locker.status;
+      var txStatus = snapshot.tx && snapshot.tx.status;
+      // A reservation/failed inspection is a pre-deposit workflow, not stored
+      // property.  Only an active storage or retrieval transaction may expose
+      // the pickup journey as "occupied" in the kiosk UI.
+      var hasStoredItem = txStatus === 'active' || /^retrieval_|^payment_|^paid$|awaiting_removal/.test(txStatus || '');
       db.lockers = db.lockers || {};
       db.lockers['01'] = {
         id: '01',
@@ -199,13 +208,20 @@
         status: status === 'available' ? 'available'
           : status === 'maintenance' ? 'maintenance'
             : status === 'recovery_required' ? 'unavailable'
-              : 'occupied',
+              : hasStoredItem ? 'occupied'
+                : status === 'reserved' ? 'reserved' : 'unavailable',
         activeTx: snapshot.locker.active_tx || null
       };
     }
     if (snapshot.sensors) {
       st.sensors = snapshot.sensors;
       if (snapshot.sensors.node) st.node = snapshot.sensors.node;
+      // Keep an explicit live-presence value in the shared UI state.  The Admin
+      // overview renders from this state, while kiosk/mobile can still use the
+      // richer live sensor adapter below.
+      db.livePresence = snapshot.sensors.presence && !snapshot.sensors.presence.stale
+        ? snapshot.sensors.presence.value
+        : null;
       // Seed Commercial Mode from the first state read: the SSE only fires on a
       // presence change, so a freshly loaded kiosk would otherwise sit on
       // 'unknown' and never start the absence countdown.
@@ -236,6 +252,10 @@
     for (var i = 0; i < list.length; i++) { if (list[i].id === record.id) { index = i; break; } }
     if (index >= 0) list[index] = Object.assign({}, list[index], record);
     else list.unshift(record);
+    // The phone claimed this deposit: flip screen 12 from the QR to "claimed".
+    if (record.id === st.txId && record.claim === 'claimed' && S.demo.claim === 'waiting') {
+      S.demo.claim = 'claimed';
+    }
     var seen = {};
     S.db.tx = list.filter(function (t) {
       if (seen[t.id]) return false;
@@ -272,18 +292,44 @@
       if (snap.tx) {
         var existing = (S.db.tx || []).filter(function (t) { return t.id === snap.tx.id; });
         if (!existing.length) {
-          upsertTx(mapTx({ id: snap.tx.id, status: snap.tx.status, created_at: snap.tx.created_at, flow: snap.tx.flow }));
+          upsertTx(mapTx(snap.tx));
         }
-        upsertTx({ id: snap.tx.id, storage: mapStorage(snap.tx.status) });
+        var rec = { id: snap.tx.id, storage: mapStorage(snap.tx.status) };
+        if (snap.tx.weight_kg != null) rec.weight = snap.tx.weight_kg;
+        if (snap.tx.deposit_at) rec.depositedAt = snap.tx.deposit_at * 1000;
+        if (snap.tx.claimed) { rec.claim = 'claimed'; rec.access = 'claimed'; }
+        upsertTx(rec);
+        // Claim screen: once the phone has claimed it, show "claimed" briefly
+        // and go back to the welcome screen by itself.
+        if (S.screen === '12' && snap.tx.claimed && !st.claimReturnTimer) {
+          st.claimReturnTimer = window.setTimeout(function () {
+            st.claimReturnTimer = null;
+            if (C.getState().screen === '12') acts['claim-done']();
+          }, 3000);
+        }
       }
       if (changed) safeRender();
       return snap;
     });
   }
 
+  // Keep the live sensor card independent from Firebase-backed admin data.
+  // A slow transaction/history query must never hide GPIO values such as the
+  // ultrasonic distance from the operator.
+  function refreshAdminSensors() {
+    if (!st.admin) return Promise.resolve();
+    return api('/api/admin/sensors?minutes=60').then(function (sensors) {
+      applySnapshot({ sensors: sensors.latest || {} });
+      LIVE.applySeries(sensors.series || {});
+      safeRender();
+    }).catch(function (err) {
+      if (err.status === 401) st.admin = false;
+    });
+  }
+
   function refreshAdmin() {
     if (!st.admin) return Promise.resolve();
-    return Promise.all([
+    var adminData = Promise.all([
       api('/api/admin/overview'),
       api('/api/admin/transactions'),
       api('/api/admin/inspections'),
@@ -318,12 +364,10 @@
         };
       });
       hydrateTransactions(out[1]);
-      return api('/api/admin/sensors?minutes=60').then(function (sensors) {
-        LIVE.applySeries(sensors.series);
-      }).catch(function () {});
     }).catch(function (err) {
       if (err.status === 401) { st.admin = false; }
     });
+    return Promise.all([refreshAdminSensors(), adminData]);
   }
 
   function refreshAll() {
@@ -362,6 +406,45 @@
     safeRender();
   }
 
+  // Admin dashboard: live sensor snapshots over SSE (admin cookie), so weight,
+  // temperature, presence and light update as they arrive instead of with the
+  // 5 s overview poll.  Re-renders are coalesced to at most two per second.
+  var adminStream = null;
+  var adminRenderTimer = null;
+  function patchAdminLive() {
+    if (typeof window.LocklyAdminLive !== 'function') return;
+    var h = window.LocklyAdminLive();
+    var put = function (selector, value, asHtml) {
+      var nodes = document.querySelectorAll(selector);
+      for (var i = 0; i < nodes.length; i++) {
+        if (asHtml) { if (nodes[i].innerHTML !== value) nodes[i].innerHTML = value; }
+        else if (nodes[i].textContent !== value) nodes[i].textContent = value;
+      }
+    };
+    put('[data-live="a-weight"]', h.weight);
+    put('[data-live="a-temp"]', h.temp);
+    put('[data-live="a-presence"]', h.presence, true);
+  }
+
+  function subscribeAdmin() {
+    if (adminStream || !window.EventSource) return;
+    adminStream = new EventSource('/api/events?scope=admin');
+    adminStream.onmessage = function (msg) {
+      var event;
+      try { event = JSON.parse(msg.data); } catch (e) { return; }
+      if (!event || !st.admin) return;
+      if (event.type === 'sensors') {
+        applySnapshot({ sensors: event.data });
+        patchAdminLive();   /* weight / temperature / presence: immediately */
+        if (!adminRenderTimer) {
+          adminRenderTimer = window.setTimeout(function () { adminRenderTimer = null; safeRender(); }, 2000);
+        }
+      } else if (event.type === 'locker.updated' || event.type === 'tx.updated') {
+        refreshAdmin().catch(function () {});
+      }
+    };
+  }
+
   function subscribe() {
     var url = '/api/events?scope=kiosk&token=' + encodeURIComponent(st.config.kiosk_token);
     var source = new EventSource(url);
@@ -382,6 +465,7 @@
       if (event.type === 'locker.updated' || event.type === 'tx.updated' || event.type === 'pay') {
         window.clearTimeout(st.timer);
         st.timer = window.setTimeout(refreshAll, 300);
+        autoPaymentCheck();
       }
       if (event.type === 'presence.updated') {
         var S = C.getState();
@@ -446,6 +530,12 @@
   LIVE.weightInfo = function () {
     var s = LIVE.sensors();
     var L = C.L;
+    // Once the weight is confirmed (POST /measure), review, PIN, lock and claim
+    // show the recorded value: the scale keeps reporting, but the stored weight
+    // and the fee no longer move.  st.sensorWeight resets when a deposit starts.
+    if (st.sensorWeight != null && /^(09|10|11|12)$/.test(C.getState().screen)) {
+      return { state: 'stable', val: st.sensorWeight, ok: true, note: L('Recorded weight', 'น้ำหนักที่บันทึกแล้ว') };
+    }
     if (s.weight === null) {
       return { state: 'stale', val: null, ok: false, note: L('No weight reading from the locker node', 'ไม่มีค่าชั่งจากโหนดตู้') };
     }
@@ -489,6 +579,51 @@
       '" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">';
   };
 
+  /* Retrieval scan (screen 13): Pi camera preview plus server-side QR reading.
+     The kiosk may be a browser on another machine, so the QR is read from the
+     Pi camera by the gateway (/api/kiosk/pickup/scan-camera), polled while the
+     scan screen is open. */
+  var scanLoop = { timer: null, busy: false, pausedUntil: 0 };
+  LIVE.scanPreview = function () {
+    if (!LIVE.active || !st.config || !st.config.kiosk_token) return null;
+    ensureScanLoop();
+    var q = '?token=' + encodeURIComponent(st.config.kiosk_token);
+    return '<img src="/api/kiosk/camera/stream' + q + '" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">' +
+      '<div class="cam-guide"></div><div class="scanline"></div>' +
+      '<span class="caption" style="position:absolute;bottom:12px;color:#F8FAFC;text-shadow:0 1px 3px rgba(0,0,0,.8)">' +
+      C.esc(C.L('Hold your pickup QR up to the camera', 'ยก QR รับของให้กล้องเห็น')) + '</span>';
+  };
+  function ensureScanLoop() {
+    if (!scanLoop.timer) scanLoop.timer = window.setInterval(scanTick, 1200);
+  }
+  function stopScanLoop() {
+    if (scanLoop.timer) { window.clearInterval(scanLoop.timer); scanLoop.timer = null; }
+    scanLoop.busy = false;
+  }
+  function scanTick() {
+    if (!LIVE.active || C.getState().screen !== '13') { stopScanLoop(); return; }
+    if (scanLoop.busy || Date.now() < scanLoop.pausedUntil) return;
+    scanLoop.busy = true;
+    api('/api/kiosk/pickup/scan-camera', { method: 'POST' })
+      .then(function (res) {
+        if (!res || !res.found || C.getState().screen !== '13') return;
+        stopScanLoop();
+        acceptPickupTx(res.tx);
+      })
+      .catch(function (err) {
+        if (C.getState().screen !== '13') return;
+        if (err.status === 401 || err.status === 409) {
+          // A QR was read but it is not a valid, retrievable pickup pass.
+          C.getState().ret.scanState = 'invalid';
+          C.render();
+          scanLoop.pausedUntil = Date.now() + 3000;
+        } else {
+          scanLoop.pausedUntil = Date.now() + 3000;  // camera busy/unavailable: back off
+        }
+      })
+      .then(function () { scanLoop.busy = false; });
+  }
+
   function grabStill() {
     if (!st.config || !st.config.kiosk_token) return;
     if (st.capturePending) return;
@@ -504,6 +639,27 @@
     }).catch(function () { st.capturePending = false; });
   }
 
+  // Server quote (PIN verify / payment) as a fee object: the recorded weight,
+  // billable half-hours and amount exactly as the gateway will charge them.
+  LIVE.quoteFee = function () {
+    var q = st.quote;
+    if (!LIVE.active || !q || q.amount_satang === undefined) return null;
+    return {
+      base: q.base_fee_satang / 100,
+      rate: q.rate_satang_per_kg_hour / 100,
+      kg: q.weight_kg,
+      hours: Math.round((q.billable_minutes / 60) * 100) / 100,
+      total: q.amount_satang / 100
+    };
+  };
+
+  // null when not live; otherwise whether the gateway says this retrieval is paid.
+  LIVE.serverPaid = function () {
+    if (!LIVE.active) return null;
+    var status = st.tx && st.tx.status;
+    return status === 'paid' || status === 'awaiting_removal' || status === 'awaiting_closure';
+  };
+
   LIVE.claimUrl = function (tx) {
     if (!LIVE.active) return null;
     if (st.claimUrl) return st.claimUrl;
@@ -513,6 +669,7 @@
   };
 
   LIVE.paymentSession = function () { return st.paymentId; };
+  LIVE.checkoutUrl = function () { return st.checkoutUrl || null; };
 
   LIVE.txId = function () { return st.txId; };
 
@@ -540,8 +697,35 @@
     safeRender();
   };
 
+  // The gateway's pickup token lives 120 s (PICKUP_TOKEN_TTL_SECONDS); the
+  // phone swaps in a new one at 90 s so the QR on screen is always valid.
+  var PICKUP_REFRESH_MS = 90000;
+  LIVE.pickupTtl = PICKUP_REFRESH_MS;
+  LIVE.pickupIssuedAt = function () { return st.pickupIssuedAt || 0; };
+  function fetchPickupToken() {
+    if (!st.ownerToken || st.pickupPending || Date.now() - (st.pickupFailedAt || 0) < 3000) return;
+    st.pickupPending = true;
+    api('/api/owner/pickup-qr', { method: 'POST' })
+      .then(function (qr) {
+        st.pickupUrl = qr.url;
+        st.pickupToken = qr.token;
+        st.pickupIssuedAt = Date.now();
+        C.getState().mobile.qrAt = C.vnow();
+        C.render();
+      })
+      .catch(function () { st.pickupFailedAt = Date.now(); })
+      .then(function () { st.pickupPending = false; });
+  }
   LIVE.pickupUrl = function (fallback) {
-    return LIVE.active && st.pickupUrl ? st.pickupUrl : fallback;
+    if (!LIVE.active) return fallback;
+    // The kiosk camera reads this QR off a phone screen: the bare token (about
+    // 115 chars) makes a far less dense code than the full URL.
+    var fresh = st.pickupToken && Date.now() - (st.pickupIssuedAt || 0) < PICKUP_REFRESH_MS;
+    if (fresh) return st.pickupToken;
+    // None yet, or about to expire: fetch a new one and show "loading" meanwhile
+    // (never an expired code, never a prototype QR the kiosk would reject).
+    fetchPickupToken();
+    return null;
   };
 
   /* ---------------- action wrappers ---------------- */
@@ -600,20 +784,34 @@
   wrap('cam-retake', function (orig) {
     if (st.captureUrl) { URL.revokeObjectURL(st.captureUrl); st.captureUrl = null; st.captureBlob = null; }
     st.inspectionId = null;
+    inspectionSeq++;  // ignore any in-flight result for the discarded photo
     orig();
   });
 
   wrap('ai-retake', function (orig) {
     if (st.captureUrl) { URL.revokeObjectURL(st.captureUrl); st.captureUrl = null; st.captureBlob = null; }
     st.inspectionId = null;
+    inspectionSeq++;
     orig();
   });
 
-  wrap('cam-use', function (orig) {
-    if (!st.txId) { orig(); return; }
+  // The prototype's flow timer (app.js ensureFlowTimers) flips screen 06 from
+  // 'pending' to 'result' after 2.2 s with no data, which flashed "No item was
+  // identified" before the real verdict arrived.  In live mode the real API
+  // response is the only thing allowed to leave 'pending': S.dep.aiT = true
+  // tells that timer it is already armed, and a sequence number drops a stale
+  // response from an earlier attempt.
+  var inspectionSeq = 0;
+  function runInspection(navigate) {
     var S = C.getState();
+    var seq = ++inspectionSeq;
     S.dep.ai = 'pending';
-    C.go('06');
+    S.dep.aiT = true;
+    S.dep.aiDetail = null;
+    S.dep.aiError = null;
+    S.dep.aiErrorKind = null;
+    S.demo.ai = null;
+    if (navigate) C.go('06'); else C.render();
     var options = { method: 'POST' };
     if (st.captureBlob) {
       var form = new FormData();
@@ -622,21 +820,41 @@
     }
     api('/api/kiosk/deposit/' + st.txId + '/inspection?flash_ack=true', options)
       .then(function (result) {
+        if (seq !== inspectionSeq) return;
         var s = C.getState();
         st.inspectionId = result.id;
         s.demo.ai = mapInspection(result.decision) === 'approved' ? 'approved'
           : mapInspection(result.decision) === 'rejected' ? 'rejected' : 'inconclusive';
-        s.dep.ai = result.source === 'unavailable' ? 'error' : 'result';
         s.dep.aiDetail = result;
+        s.dep.ai = result.source === 'unavailable' ? 'error' : 'result';
+        s.dep.aiT = false;
         C.render();
         refreshKiosk();
       })
       .catch(function (err) {
+        if (seq !== inspectionSeq) return;
         var s = C.getState();
         s.dep.ai = 'error';
         s.dep.aiError = err.message;
+        // Tell the kiosk *why* it failed instead of always saying "timed out".
+        var code = err.body && err.body.error;
+        s.dep.aiErrorKind = err.status === 409 ? 'state'
+          : code === 'camera_unavailable' ? 'camera'
+          : (err.status === 504 || err.status === 408) ? 'timeout'
+          : !err.status ? 'network' : 'failed';
+        s.dep.aiT = false;
         C.render();
       });
+  }
+
+  wrap('ai-retry', function (orig) {
+    if (!st.txId) { orig(); return; }
+    runInspection(false);
+  });
+
+  wrap('cam-use', function (orig) {
+    if (!st.txId) { orig(); return; }
+    runInspection(true);
   });
 
   wrap('dep-cancel-confirm', function (orig) {
@@ -644,15 +862,33 @@
     Promise.resolve(st.depositPromise).catch(function () {}).then(function () {
       if (!st.txId) { orig(); return; }
       var id = st.txId;
+      function forgetDeposit() {
+        st.captureUrl = null;
+        st.captureBlob = null;
+        st.inspectionId = null;
+        st.sensorWeight = null;
+        st.weightSeries = [];
+        if (st.txId === id) { st.txId = null; st.tx = null; }
+        return refreshAll();
+      }
       api('/api/kiosk/deposit/' + id + '/cancel', { method: 'POST' })
-        .then(function () {
-          st.captureUrl = null;
-          st.captureBlob = null;
-          st.inspectionId = null;
-          st.sensorWeight = null;
-          st.weightSeries = [];
-          if (st.txId === id) st.txId = null;
-          return refreshAll();
+        .then(forgetDeposit)
+        .catch(function (err) {
+          // 404: the deposit is already gone (cancelled on another screen, or
+          // an admin demo reset).  Treat it as cancelled: forget the local id
+          // and re-read the locker so the kiosk shows it as available.
+          if (err.status === 404) return forgetDeposit();
+          // 409: it is already stored/completed and cannot be cancelled here.
+          // Re-read the real state and say so instead of claiming success.
+          if (err.status === 409) {
+            return refreshAll().then(function () {
+              C.getState().modal = null;
+              C.toast(C.L('This deposit is already stored and cannot be cancelled here', 'รายการนี้ฝากเสร็จแล้ว ยกเลิกจากหน้านี้ไม่ได้'), 'err');
+              C.render();
+              var handled = new Error('handled'); handled.handled = true; throw handled;
+            });
+          }
+          throw err;
         })
         .then(function () {
           var S = C.getState();
@@ -663,10 +899,7 @@
             : null;
           orig();
         })
-        .catch(function (err) {
-          if (err.status === 409 || err.status === 404) { orig(); return; }
-          toastErr(err);
-        });
+        .catch(function (err) { if (!err || !err.handled) toastErr(err); });
     });
   });
 
@@ -682,12 +915,37 @@
       .catch(function () {});
   }
 
+  // Commercial Mode leaving a screen because nobody is there: a deposit that
+  // never opened the locker (select, guidelines, camera, AI result) releases
+  // its reservation.  Retrieval before unlock holds no locker state, and an
+  // unpaid payment session simply expires.
+  LIVE.abandonForCommercial = function (screen) {
+    if (/^0[3-6]$/.test(String(screen))) abandonDeposit();
+  };
+
   wrap('k-idle', function (orig) {
     abandonDeposit();
     orig();
   });
 
   wrap('k-welcome', function (orig) {
+    abandonDeposit();
+    orig();
+  });
+
+  // Leaving the locker-selection screen means the depositor has exited the
+  // flow.  Release its server-side reservation before returning to the menu.
+  // Without this, a photo-flow back navigation could leave the locker marked
+  // unavailable even though no item was deposited.
+  wrap('dep-back-welcome', function (orig) {
+    abandonDeposit();
+    orig();
+  });
+
+  // "Reset flows" previously reset only the browser state.  Clear a server
+  // reservation too, so an abandoned pre-deposit cannot masquerade as a
+  // stored item or block the next depositor.
+  wrap('k-reset-flows', function (orig) {
     abandonDeposit();
     orig();
   });
@@ -735,6 +993,7 @@
         var S = C.getState();
         S.demo.weight = 'stable';
         st.sensorWeight = measured.weight_kg;
+        C.getState().dep.weightWarn = null;
         st.weightSeries = [measured.weight_kg];
         C.go('09');
       })
@@ -778,6 +1037,10 @@
       ? st.config.public_base_url + '/claim?t=' + st.claimToken
       : null);
     upsertTx({ id: st.txId, recoveryCode: st.recoveryCode });
+    // The prototype's demo state defaults to 'claimed', which makes screen 12
+    // hide the claim QR.  A freshly locked deposit is always waiting for its
+    // owner to scan the QR.
+    S.demo.claim = 'waiting';
     S.dep.lockAck = 'ok';
     S.dep.doneId = st.txId;
     C.go('12');
@@ -791,6 +1054,24 @@
       .then(finishDepositLock)
       .catch(function (err) {
         st.lockPending = false;
+        var body = err.body || {};
+        if (err.status === 409 && (body.error === 'weight_changed' || body.code === 'weight_changed' ||
+            /weight changed/i.test(err.message || ''))) {
+          // The item changed after "confirm weight": weigh again and set a new PIN.
+          var S0 = C.getState();
+          st.sensorWeight = null;
+          st.weightSeries = [];
+          st.claimToken = null;
+          st.claimUrl = null;
+          S0.dep.pin = ''; S0.dep.pin2 = ''; S0.dep.pinStage = 1; S0.dep.pinErr = '';
+          S0.dep.lockAck = 'wait';
+          S0.dep.weightWarn = C.L(
+            'The weight changed after it was confirmed (' + err.message + '). Weigh the item again and set a new PIN.',
+            'น้ำหนักเปลี่ยนไปจากที่ยืนยันไว้ (' + err.message + ') กรุณาชั่งน้ำหนักใหม่และตั้ง PIN ใหม่');
+          C.go('08');
+          refreshAll();
+          return;
+        }
         return refreshKiosk().then(function (snap) {
           if (snap.tx && snap.tx.status === 'active' && restoreDepositSecrets(st.txId)) {
             finishDepositLock({ claim_url: null });
@@ -832,6 +1113,18 @@
     });
   });
 
+  // The prototype's "scan accepted" step, kept so a camera scan follows the
+  // same path as the original flow.
+  var protoRetScanOk = acts['ret-scan-ok'];
+  function acceptPickupTx(tx) {
+    st.txId = tx.id;
+    st.tx = tx;
+    upsertTx(mapTx(tx));
+    C.getState().ret.scanState = null;
+    protoRetScanOk();
+    refreshKiosk();
+  }
+
   wrap('ret-scan-ok', function (orig) {
     var token = null;
     try {
@@ -864,6 +1157,10 @@
     api('/api/kiosk/retrieval/' + st.txId + '/verify', { method: 'POST', json: { pin: S.ret.pin } })
       .then(function (quote) {
         st.quote = quote;
+        st.paymentId = null;
+        st.checkoutUrl = null;
+        S.demo.pay = 'unpaid';
+        S.ret.paidAdv = false;
         S.ret.pinErr = '';
         S.ret.quoteAt = C.vnow();
         C.go('15');
@@ -881,6 +1178,8 @@
     api('/api/kiosk/retrieval/' + st.txId + '/payment', { method: 'POST' }).then(function (payment) {
       st.paymentId = payment.id;
       st.checkoutUrl = payment.checkout_url;
+      if (payment.quote) st.quote = payment.quote;   // amount = this payment
+      if (payment.status === 'paid') C.getState().demo.pay = 'paid';
       C.getState().ret.quoteAt = C.vnow();
       C.go('16');
     }).catch(toastErr);
@@ -912,6 +1211,22 @@
     }).catch(toastErr);
   });
 
+  // Payment screen (16): move on as soon as the payment is confirmed -- on the
+  // gateway's pay/tx events and by a light 1.5 s check -- instead of waiting
+  // for "I've completed payment".  The collect screen then unlocks by itself.
+  var payWatchBusy = false;
+  function autoPaymentCheck() {
+    if (!LIVE.active || !st.paymentId || payWatchBusy || C.getState().screen !== '16') return;
+    payWatchBusy = true;
+    api('/api/payment/' + st.paymentId)
+      .then(function (payment) {
+        if (payment.status === 'paid' && C.getState().screen === '16') acts['ret-pay-check']();
+      })
+      .catch(function () {})
+      .then(function () { payWatchBusy = false; });
+  }
+  window.setInterval(autoPaymentCheck, 1500);
+
   wrap('ret-unlock', function (orig) {
     if (!st.txId) { orig(); return; }
     var S = C.getState();
@@ -930,21 +1245,57 @@
       });
   });
 
+  // Screen 17 (collect the item): send the real unlock.  The prototype's flow
+  // timer (app.js ensureFlowTimers) flips ret.unlock to 'ok' one second after
+  // the screen opens without any command reaching the locker, so the kiosk
+  // said "unlocked" while the door stayed shut.  Mark that timer as armed and
+  // unlock through the gateway instead; the screen shows success only after
+  // the locker node acknowledges the command.
+  (function () {
+    var go = C.go;
+    C.go = function (id) {
+      var toCollect = LIVE.active && String(id) === '17';
+      if (toCollect) {
+        var S = C.getState();
+        if (S.ret && S.ret.unlock === 'wait') S.ret.unT = true;
+      }
+      var result = go.apply(this, arguments);
+      if (toCollect) autoRetrievalUnlock();
+      return result;
+    };
+  })();
+  function autoRetrievalUnlock() {
+    var S = C.getState();
+    if (!st.txId || !S.ret || S.ret.unlock !== 'wait') return;
+    if (st.retUnlockSentFor === st.txId) return;  // once per retrieval; retries use the button
+    st.retUnlockSentFor = st.txId;
+    acts['ret-unlock']();
+  }
+
   wrap('ret-secure', function (orig) {
     if (!st.txId) { orig(); return; }
     var S = C.getState();
-    S.ret.lockAck = 'wait'; C.render();
-    api('/api/kiosk/retrieval/' + st.txId + '/complete', { method: 'POST' })
+    if (S.ret.secBusy) return;
+    S.ret.lockAck = 'wait'; S.ret.secBusy = true; S.ret.secErr = null; C.render();
+    var id = st.txId;
+    // complete is skipped when a previous press already confirmed removal.
+    var removed = st.tx && st.tx.id === id && st.tx.status === 'awaiting_closure';
+    (removed ? Promise.resolve() : api('/api/kiosk/retrieval/' + id + '/complete', { method: 'POST' }))
       .then(function () {
-        return api('/api/kiosk/retrieval/' + st.txId + '/finish', { method: 'POST' });
+        return api('/api/kiosk/retrieval/' + id + '/finish', { method: 'POST' });
       })
       .then(function (finished) {
         var s = C.getState();
         s.ret.lockAck = 'ok';
+        s.ret.secBusy = false;
         s.ret.receipt = finished.receipt;
+        s.ret.doneId = st.txId;        // receipt shows THIS retrieval
+        s.demo.pay = 'unpaid';          // next retrieval starts unpaid
+        s.ret.returnAt = C.vnow();     // starts the 15 s countdown
         upsertTx({
           id: st.txId,
           storage: 'completed',
+          weight: finished.receipt.weight_kg,
           retrievedAt: C.vnow(),
           billingEnd: C.vnow(),
           fee: {
@@ -956,12 +1307,22 @@
           }
         });
         st.txId = null;
+        st.quote = null;
         refreshAll();
         C.go('19');
+        window.clearTimeout(st.receiptTimer);
+        st.receiptTimer = window.setTimeout(function () {
+          if (C.getState().screen === '19') acts['ret-end']();
+        }, 15000);
       })
       .catch(function (err) {
         var s = C.getState();
+        s.ret.secBusy = false;
         s.ret.lockAck = err.status === 504 ? 'timeout' : 'fail';
+        s.ret.secErr = err.status === 409 && /weight|stable|empty|take the item/i.test(err.message || '')
+          ? C.L('The locker does not read empty yet. Take everything out, close the door and press again.',
+                'ตู้ยังไม่ว่าง นำของออกให้หมด ปิดประตู แล้วกดอีกครั้ง')
+          : err.message;
         C.render();
         toastErr(err);
         refreshKiosk();
@@ -1021,8 +1382,9 @@
     return api('/api/owner/storage').then(function (tx) {
       st.serverTx = [tx];
       hydrateTransactions([tx]);
-      return api('/api/owner/pickup-qr').then(function (qr) {
+      return api('/api/owner/pickup-qr', { method: 'POST' }).then(function (qr) {
         st.pickupUrl = qr.url;
+        st.pickupToken = qr.token;
       }).catch(function () {});
     }).catch(function (err) {
       if (err.status === 401) { window.localStorage.removeItem('lockly-owner-token'); st.ownerToken = null; }
@@ -1031,8 +1393,10 @@
 
   wrap('m-qr-refresh', function (orig) {
     if (!LIVE.active) { orig(); return; }
-    api('/api/owner/pickup-qr').then(function (qr) {
+    api('/api/owner/pickup-qr', { method: 'POST' }).then(function (qr) {
       st.pickupUrl = qr.url;
+      st.pickupToken = qr.token;
+      st.pickupIssuedAt = Date.now();
       C.getState().mobile.qrAt = C.vnow();
       C.render();
     }).catch(toastErr);
@@ -1107,6 +1471,19 @@
       .then(function () {
         C.getState().modal = null;
         C.toast(C.L('Locker status updated', 'อัปเดตสถานะตู้แล้ว'));
+        refreshAdmin();
+      })
+      .catch(toastErr);
+  });
+
+  wrap('admin-demo-reset-confirm', function (orig) {
+    if (!LIVE.active || !st.admin) { orig(); return; }
+    api('/api/admin/demo/reset', { method: 'POST' })
+      .then(function (res) {
+        C.getState().modal = null;
+        C.toast(res && res.cancelled
+          ? C.L('Locker reset — ' + res.cancelled + ' cancelled, locker available', 'รีเซ็ตแล้ว — ยกเลิก ' + res.cancelled + ' ตู้ว่างแล้ว')
+          : C.L('Locker reset — available', 'รีเซ็ตตู้แล้ว — ว่าง'));
         refreshAdmin();
       })
       .catch(toastErr);
@@ -1270,6 +1647,7 @@
           st.mqtt = h.services.mqtt;
         }).catch(function () {});
       }, 15000);
+      if (!kioskPage && /^\/admin(\.html)?$/.test(window.location.pathname)) subscribeAdmin();
       if (!kioskPage) {
         // The dashboard has no kiosk stream: poll the overview so the live sensor
         // snapshot (weight, temperature, presence, light) actually stays live.

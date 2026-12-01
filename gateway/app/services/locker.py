@@ -101,6 +101,7 @@ class LockerService:
         await self._emit("locker.updated", "admin", self.locker)
 
     async def _save_tx(self, tx: dict) -> None:
+        tx["updated_at"] = time.time()
         await asyncio.to_thread(self.store.put, f"transactions/{tx['id']}", tx)
         if self.active_tx and self.active_tx["id"] == tx["id"]:
             self.active_tx = tx
@@ -126,6 +127,12 @@ class LockerService:
             "status": tx["status"],
             "locker_id": tx["locker_id"],
             "created_at": tx["created_at"],
+            # Only a yes/no, so the kiosk can swap its claim QR for "claimed".
+            "claimed": bool((tx.get("owner") or {}).get("claimed_at")),
+            # The weight recorded at deposit (not sensitive) so review, claim,
+            # billing and receipt screens all show the same stored value.
+            "weight_kg": (tx.get("item") or {}).get("weight_kg"),
+            "deposit_at": tx.get("deposit_at"),
         }
 
     def tx_owner(self, tx: dict) -> dict:
@@ -167,6 +174,26 @@ class LockerService:
         value = int(counter or 128) + 1
         await asyncio.to_thread(self.store.put, "counters/tx", value)
         return f"LK-{value:06d}"
+
+    # Pre-unlock states only: the door never opened, so nothing can be inside.
+    ABANDONABLE = {"reserved", "inspecting", "inspection_failed", "ready_to_unlock"}
+
+    async def release_stale_reservation(self, now: float | None = None) -> str | None:
+        """Cancel an abandoned deposit that never unlocked the locker."""
+        now = now or time.time()
+        tx = self.active_tx
+        if not tx or tx.get("flow") != "deposit" or tx.get("status") not in self.ABANDONABLE:
+            return None
+        if tx.get("unlocked_at") or tx.get("deposit_at"):
+            return None
+        events = tx.get("events") or [{}]
+        last = max(tx.get("updated_at") or 0, tx.get("created_at") or 0, events[-1].get("at") or 0)
+        if now - last < self.settings.reservation_idle_seconds:
+            return None
+        tx_id = tx["id"]
+        await self.cancel_deposit(tx_id)
+        log.info("released abandoned reservation %s (%s, idle %.0f s)", tx_id, tx.get("status"), now - last)
+        return tx_id
 
     async def _incident(self, kind: str, severity: str, detail: str, tx_id: str | None = None) -> None:
         incident_id = f"INC-{int(time.time() * 1000)}"
@@ -232,7 +259,7 @@ class LockerService:
     async def inspect_item(self, tx_id: str, jpeg: bytes) -> dict:
         async with self.lock:
             tx = self._get_tx(tx_id)
-            if tx["status"] not in {"reserved", "inspection_failed"}:
+            if tx["status"] not in {"reserved", "inspection_failed", "ready_to_unlock"}:
                 raise DomainError(409, "invalid_state", tx["status"])
             attempts = sum(1 for event in tx.get("events", []) if event.get("type") == "inspection") + 1
             tx["status"] = "inspecting"
@@ -346,7 +373,47 @@ class LockerService:
             await self._save_tx(tx)
             return {"claim_token": claim, "recovery_code": recovery}
 
+    def lock_weight_allowance(self, recorded_kg: float) -> float:
+        return max(
+            self.settings.lock_weight_tolerance_kg,
+            recorded_kg * self.settings.lock_weight_tolerance_pct / 100.0,
+        )
+
     async def lock_after_deposit(self, tx_id: str) -> dict:
+        tx = self._get_tx(tx_id)
+        if tx["status"] == "awaiting_closure":
+            # Re-weigh before locking: the fee is billed on the recorded weight,
+            # so adding/removing things after "confirm weight" must not pass.
+            recorded = float((tx.get("item") or {}).get("weight_kg") or 0.0)
+            current = await self._wait_stable_weight(
+                lambda w: True, timeout=8,
+                message="Keep the locker still so the weight can be re-checked before locking",
+            )
+            allowance = self.lock_weight_allowance(recorded)
+            if abs(current - recorded) > allowance:
+                async with self.lock:
+                    tx = self._get_tx(tx_id)
+                    if tx["status"] == "awaiting_closure":
+                        # Back to weighing: new weight, new PIN, new claim token.
+                        tx["status"] = "awaiting_placement"
+                        tx["item"]["weight_kg"] = None
+                        tx.pop("owner", None)
+                        tx.pop("claim_token", None)
+                        tx["weight_mismatch_count"] = int(tx.get("weight_mismatch_count", 0)) + 1
+                        tx.setdefault("events", []).append({
+                            "at": time.time(), "type": "weight_changed",
+                            "detail": f"recorded {recorded:.3f} kg, before lock {current:.3f} kg",
+                        })
+                        await self._save_tx(tx)
+                        await self._incident(
+                            "weight_changed_before_lock", "medium",
+                            f"Weight changed after confirmation: {recorded:.2f} kg -> {current:.2f} kg "
+                            f"(allowed +/-{allowance:.2f} kg)", tx_id,
+                        )
+                raise DomainError(
+                    409, "weight_changed",
+                    f"Weight changed from {recorded:.2f} kg to {current:.2f} kg after confirmation",
+                )
         async with self.lock:
             tx = self._get_tx(tx_id)
             if tx["status"] != "awaiting_closure":
@@ -368,7 +435,9 @@ class LockerService:
     async def cancel_deposit(self, tx_id: str) -> dict:
         async with self.lock:
             tx = self._get_tx(tx_id)
-            if tx["status"] in {"active", "completed"}:
+            # Once locked in (deposit_at), the item is stored property: retrieval
+            # states (retrieval_quoted, payment_pending, ...) are not cancellable.
+            if tx["status"] in {"active", "completed", "cancelled"} or tx.get("deposit_at"):
                 raise DomainError(409, "invalid_state", tx["status"])
             unlocked = bool(tx.get("unlocked_at"))
             if unlocked:
@@ -472,11 +541,12 @@ class LockerService:
             amount = quote["amount_satang"]
             existing = tx.get("payment")
             if existing and existing["status"] == "pending" and existing["amount_satang"] == amount and existing["expires_at"] > time.time():
-                return {**self._payment_public(existing), "checkout_url": self._checkout_url(existing["id"])}
+                return {**self._payment_public(existing), "checkout_url": self._checkout_url(existing["id"]), "quote": quote}
             session = {
                 "id": f"PAY-{secrets.token_hex(6).upper()}",
                 "tx_id": tx_id,
                 "amount_satang": amount,
+                "billable_minutes": quote["billable_minutes"],
                 "status": "pending",
                 "method": "simulated",
                 "created_at": time.time(),
@@ -488,7 +558,7 @@ class LockerService:
             await self._save_tx(tx)
             await asyncio.to_thread(self.store.put, f"payments/{session['id']}", session)
             await self._emit("payment.updated", f"owner:{tx_id}", session)
-            return {**self._payment_public(session), "checkout_url": self._checkout_url(session["id"])}
+            return {**self._payment_public(session), "checkout_url": self._checkout_url(session["id"]), "quote": quote}
 
     def _checkout_url(self, session_id: str) -> str:
         return f"{self.settings.public_base_url}/pay?session={session_id}"
@@ -551,8 +621,17 @@ class LockerService:
             if tx["status"] != "awaiting_closure":
                 raise DomainError(409, "invalid_state", tx["status"])
             result = await self._command("lock", tx_id)
-            elapsed = time.time() - tx["deposit_at"]
+            payment = tx.get("payment") or {}
+            if payment.get("status") == "paid" and payment.get("billable_minutes"):
+                elapsed = payment["billable_minutes"] * 60
+            elif payment.get("status") == "paid" and payment.get("created_at"):
+                elapsed = payment["created_at"] - tx["deposit_at"]
+            else:
+                elapsed = time.time() - tx["deposit_at"]
             receipt = summarize(Pricing(**tx["pricing"]), tx["item"]["weight_kg"], elapsed)
+            if payment.get("status") == "paid" and payment.get("amount_satang") is not None:
+                receipt["amount_satang"] = payment["amount_satang"]
+                receipt["amount_thb"] = round(payment["amount_satang"] / 100, 2)
             tx["status"] = "completed"
             tx["completed_at"] = time.time()
             tx["receipt"] = receipt
@@ -763,6 +842,31 @@ class LockerService:
             self.active_tx = None
             await self._save_locker(status="available", active_tx=None)
             return {"locker": self.locker_public()}
+
+    async def admin_demo_reset(self) -> dict:
+        """Admin demo reset: end whatever the locker holds and make it available.
+
+        Unlike admin_cancel_session this also ends an *active* storage (item
+        stored, retrievable), so a demo can start over.  It never moves the
+        lock: the operator empties the locker first.  The transaction is kept
+        (status cancelled, with an audit event), not deleted.
+        """
+        async with self.lock:
+            tx = self.active_tx
+            cancelled = None
+            if tx and tx.get("status") not in {"completed", "cancelled"}:
+                previous = tx.get("status")
+                tx["status"] = "cancelled"
+                tx.setdefault("events", []).append({
+                    "at": time.time(), "type": "admin_demo_reset",
+                    "detail": f"admin reset the locker for a demo (was {previous})",
+                })
+                await self._save_tx(tx)
+                cancelled = tx["id"]
+            self.active_tx = None
+            await self._save_locker(status="available", active_tx=None)
+            log.info("admin demo reset: locker available, cancelled=%s", cancelled)
+            return {"locker": self.locker_public(), "cancelled": cancelled}
 
     async def admin_cancel_session(self) -> dict:
         """Operator escape hatch for a stuck pre-storage session (no stored item)."""

@@ -61,6 +61,17 @@
       var openInc = S.db.incidents.filter(function (i) { return i.status !== 'resolved'; }).length;
       var lk = C.locker01();
       var sen = C.sensors();
+      var livePresence = S.db.livePresence || null;
+      // valid === false means the ultrasonic returned no usable echo (unwired,
+      // timeout, TRIG crosstalk).  That is "no reading", not "nobody there".
+      var presenceLabel = livePresence
+        ? (livePresence.confirmed ? L('Person present', 'ตรวจพบคน')
+          : livePresence.valid === false ? L('No person · sensor has no reading', 'ไม่พบคน · เซ็นเซอร์อ่านค่าไม่ได้')
+          : L('No person', 'ไม่พบคน'))
+        : sen.ultra;
+      var presenceCm = livePresence && livePresence.distance_cm != null
+        ? livePresence.distance_cm
+        : sen.ultraCm;
       var freshNote = sen.fresh === 'offline' ? L('offline', 'ออฟไลน์') : sen.fresh === 'stale' ? L('stale · 94 s', 'เก่า · 94 วินาที') : L('live', 'สด');
       return '<div class="reveal od-stack" style="--od-gap:20px">' +
         '<div class="panel" style="padding:20px 24px;display:flex;gap:24px;align-items:center;justify-content:space-between;flex-wrap:wrap">' +
@@ -79,10 +90,9 @@
         '<div class="a-grid-bento">' +
         '<div class="col-4 card od-stack" style="--od-gap:12px"><div class="caps">' + esc(L('Live sensor snapshot', 'ภาพรวมเซ็นเซอร์สด')) + '</div>' +
         U.kv([
-          [L('Weight', 'น้ำหนัก'), '<span class="num">' + (sen.weight == null ? '—' : sen.weight.toFixed(2) + ' kg') + '</span>'],
-          [L('Temperature', 'อุณหภูมิ'), '<span class="num">' + (sen.temp == null ? '—' : sen.temp.toFixed(1) + ' °C') + '</span>'],
-          [L('Presence (external)', 'บุคคลภายนอก'), esc(sen.ultra || '—') +
-            (sen.ultraCm != null ? ' <span class="num">· ' + Number(sen.ultraCm).toFixed(1) + ' cm</span>' : '')],
+          [L('Weight', 'น้ำหนัก'), '<span class="num" data-live="a-weight">' + liveSensorHtml().weight + '</span>'],
+          [L('Temperature', 'อุณหภูมิ'), '<span class="num" data-live="a-temp">' + liveSensorHtml().temp + '</span>'],
+          [L('Presence (external)', 'บุคคลภายนอก'), '<span data-live="a-presence">' + liveSensorHtml().presence + '</span>'],
           [L('Freshness', 'ความสด'), esc(freshNote)]
         ]) + (sen.temp != null ? CH.spark(C.SERIES.temp, 'line-2') : '') +
         '<button type="button" class="btn btn-outline btn-sm" data-act="admin-go" data-val="33" data-fk="ov-iot">' + I('activity') + esc(L('Open IoT monitoring', 'เปิดหน้าติดตาม IoT')) + '</button></div>' +
@@ -127,7 +137,8 @@
         '<div class="od-row" style="justify-content:space-between;flex-wrap:wrap">' +
         '<div><div class="h2">' + esc(L('Locker & digital twin', 'ตู้และดิจิทัลทวิน')) + '</div>' +
         '<div class="small">' + esc(L('Hotspots are illustrative positions — click for detail', 'จุดเซ็นเซอร์เป็นตำแหน่งเพื่อการสาธิต — คลิกเพื่อดูรายละเอียด')) + '</div></div>' +
-        '<div class="pill-row">' + U.btn({ label: lk.status === 'maintenance' ? L('Exit maintenance', 'ออกจากโหมดปรับปรุง') : L('Maintenance mode', 'โหมดปรับปรุง'), act: 'admin-maint', variant: lk.status === 'maintenance' ? 'outline' : 'danger', size: 'sm', icon: 'settings', disabled: !!tx && lk.status !== 'maintenance', reason: tx ? L('Active storage present — routine tests blocked', 'มีการฝากอยู่ — ทดสอบตามปกติไม่ได้') : null }) + '</div>' +
+        '<div class="pill-row">' + U.btn({ label: lk.status === 'maintenance' ? L('Exit maintenance', 'ออกจากโหมดปรับปรุง') : L('Maintenance mode', 'โหมดปรับปรุง'), act: 'admin-maint', variant: lk.status === 'maintenance' ? 'outline' : 'danger', size: 'sm', icon: 'settings', disabled: !!tx && lk.status !== 'maintenance', reason: tx ? L('Active storage present — routine tests blocked', 'มีการฝากอยู่ — ทดสอบตามปกติไม่ได้') : null }) +
+          U.btn({ label: L('Reset for demo', 'รีเซ็ตตู้สำหรับเดโม'), act: 'admin-demo-reset', variant: 'outline', size: 'sm', icon: 'refresh' }) + '</div>' +
         '</div>' +
         '<div class="grid-3">' + card('01', lk.status, true) + card('02', null, false) + card('03', null, false) + '</div>' +
         (selected === '01' ? '<div class="a-grid-bento">' +
@@ -436,6 +447,26 @@
     C.audit('Admin logout', 'ออกจากระบบแอดมิน');
     C.go('30');
   };
+  /* Live sensor values for the overview card. live.js patches these spans as
+     each SSE snapshot arrives, so they update without re-rendering the page. */
+  function liveSensorHtml() {
+    var st = C.getState();
+    var sen = C.sensors();
+    var p = (st.db && st.db.livePresence) || null;
+    var label = p
+      ? (p.confirmed ? L('Person present', 'ตรวจพบคน')
+        : p.valid === false ? L('No person · sensor has no reading', 'ไม่พบคน · เซ็นเซอร์อ่านค่าไม่ได้')
+        : L('No person', 'ไม่พบคน'))
+      : sen.ultra;
+    var cm = p && p.distance_cm != null ? p.distance_cm : sen.ultraCm;
+    return {
+      weight: sen.weight == null ? '—' : sen.weight.toFixed(2) + ' kg',
+      temp: sen.temp == null ? '—' : sen.temp.toFixed(1) + ' °C',
+      presence: esc(label || '—') + (cm != null ? ' <span class="num">· ' + Number(cm).toFixed(1) + ' cm</span>' : '')
+    };
+  }
+  window.LocklyAdminLive = liveSensorHtml;
+
   acts['admin-go'] = function (val) { C.go(val); };
   acts['admin-locker'] = function (val) { g(); S.admin.lockerSel = val; C.render(); };
   acts['admin-hotspot'] = function (val) { g(); S.modal = 'hotspot:' + val; C.render(); };
@@ -446,6 +477,15 @@
     if (lk.status === 'maintenance') { lk.status = C.activeTx() ? 'occupied' : 'available'; C.toast(L('Maintenance exited', 'ออกจากโหมดปรับปรุงแล้ว')); }
     else { lk.status = 'maintenance'; C.audit('Maintenance mode enabled', 'เปิดโหมดปรับปรุง'); C.toast(L('Maintenance mode on — deposits blocked', 'เปิดโหมดปรับปรุง — ปิดกั้นการฝาก')); }
     S.modal = null; C.render();
+  };
+  acts['admin-demo-reset'] = function () { S.modal = 'demo-reset'; C.render(); };
+  acts['admin-demo-reset-confirm'] = function () {
+    // Prototype-only behaviour; live.js replaces this with the gateway call.
+    g();
+    C.locker01().status = 'available';
+    S.modal = null;
+    C.toast(L('Locker reset — available', 'รีเซ็ตตู้แล้ว — ว่าง'));
+    C.render();
   };
   acts['admin-iot-tab'] = function (val) { g(); S.admin.iot = val; C.render(); };
   acts['admin-range'] = function (val) { g(); S.admin.range = val; C.render(); };
@@ -484,6 +524,14 @@
       '<div class="btn-row" style="justify-content:flex-end">' +
       U.btn({ label: L('Cancel', 'ยกเลิก'), act: 'modal-close', variant: 'outline' }) +
       U.btn({ label: L('Confirm', 'ยืนยัน'), act: 'admin-maint-confirm', variant: 'danger' }) + '</div>');
+  };
+  modals['demo-reset'] = function () {
+    return U.modal('m-demo-reset', L('Reset locker for demo', 'รีเซ็ตตู้สำหรับเดโม'),
+      '<p>' + esc(L('Ends the current deposit (it is kept as cancelled in the history) and sets locker 01 to Available. The lock is not moved — take any test item out of the locker first.',
+        'ปิดรายการฝากปัจจุบัน (เก็บไว้ในประวัติเป็น “ยกเลิก”) และตั้งตู้ 01 เป็น “ว่าง” ระบบจะไม่สั่งล็อก/ปลดล็อก — กรุณานำของทดสอบออกจากตู้ก่อน')) + '</p>',
+      '<div class="btn-row" style="justify-content:flex-end">' +
+      U.btn({ label: L('Cancel', 'ยกเลิก'), act: 'modal-close', variant: 'outline' }) +
+      U.btn({ label: L('Reset to available', 'รีเซ็ตเป็นว่าง'), act: 'admin-demo-reset-confirm', variant: 'danger' }) + '</div>');
   };
   modals['hotspot'] = function () {
     var id = (S.modal || '').split(':')[1] || 'scale';

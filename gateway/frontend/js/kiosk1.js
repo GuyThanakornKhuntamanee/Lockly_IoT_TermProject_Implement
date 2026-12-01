@@ -37,15 +37,21 @@
     main: function () {
       g();
       var a = availInfo();
-      var occupied = a.lk.status !== 'available';
+      var occupied = a.lk.status === 'occupied';
+      var available = a.lk.status === 'available';
+      var lockerMessage = occupied
+        ? L('Locker 01 occupied — retrieval open', 'ตู้ 01 มีสิ่งของ — เปิดรับคืน')
+        : available
+          ? L('1 locker available', 'ว่าง 1 ตู้')
+          : L('Locker transaction in progress', 'ตู้กำลังทำรายการ');
       return '<div class="split split-a reveal">' +
         '<div class="k-hero">' +
         '<div class="caps" style="color:var(--brand-ink)">' + esc(L('Smart storage station', 'สถานีจัดเก็บอัจฉริยะ')) + '</div>' +
         '<h1 class="h-display">' + esc(L('Smart storage, made simple.', 'ที่เก็บของอัจฉริยะ ใช้ง่ายแค่สัมผัส')) + '</h1>' +
         '<p class="lead">' + esc(L('Deposit in a minute. Retrieve with a QR and your PIN.', 'ฝากของได้ในหนึ่งนาที รับคืนด้วย QR และ PIN ของคุณ')) + '</p>' +
         '<div class="pill-row">' +
-        '<span class="chip chip-lg ' + (occupied ? 'chip-brand' : 'chip-ok') + '"><span class="dot"></span>' +
-        esc(occupied ? L('Locker 01 occupied — retrieval open', 'ตู้ 01 มีสิ่งของ — เปิดรับคืน') : L('1 locker available', 'ว่าง 1 ตู้')) + '</span>' +
+        '<span class="chip chip-lg ' + (occupied ? 'chip-brand' : available ? 'chip-ok' : 'chip-warn') + '"><span class="dot"></span>' +
+        esc(lockerMessage) + '</span>' +
         '<span class="chip chip-lg">' + esc(L('Station 01', 'สถานี 01')) + '</span></div>' +
         U.btn({ label: L('Tap to start', 'แตะเพื่อเริ่ม'), act: 'k-welcome', variant: 'primary', size: 'lg', icon: 'arrowR', cls: 'k-tap-cta' }) +
         '<p class="caption">' + esc(L('or step closer — presence is detected automatically (illustrative)', 'หรือเข้าใกล้ขึ้น — ระบบจะตรวจจับการเข้าใกล้ (เพื่อการสาธิต)')) + '</p>' +
@@ -116,7 +122,8 @@
         var label = state === 'available' ? L('Available', 'พร้อมใช้งาน')
           : state === 'occupied' ? L('Occupied', 'มีสิ่งของ')
           : state === 'maintenance' ? L('Maintenance', 'ปิดปรับปรุง')
-          : state === 'unavailable' ? L('Unavailable', 'ใช้งานไม่ได้') : L('Coming soon', 'เร็ว ๆ นี้');
+          : state === 'unavailable' ? L('Unavailable', 'ใช้งานไม่ได้')
+          : state === 'reserved' ? L('In use — deposit in progress', 'มีผู้กำลังฝากของ') : L('Coming soon', 'เร็ว ๆ นี้');
         var chipCls = state === 'available' ? 'chip-ok' : state === 'occupied' ? 'chip-brand' : 'chip-warn';
         var sel = S.dep.sel === id;
         return '<button type="button" class="action-card" data-act="dep-sel" data-val="' + id + '" data-fk="slot' + id + '"' +
@@ -254,6 +261,38 @@
       g();
       var ai = S.dep.ai, outcome = S.demo.ai;
       var pending = ai === 'pending';
+      var heading = pending
+        ? L('Inspecting your item', 'กำลังตรวจสอบสิ่งของ')
+        : outcome === 'approved'
+          ? L('Inspection complete', 'ตรวจสอบเสร็จสิ้น: ผ่าน')
+          : outcome === 'rejected'
+            ? L('Inspection complete', 'ตรวจสอบเสร็จสิ้น: ไม่อนุญาต')
+            : outcome === 'inconclusive'
+              ? L('Inspection complete', 'ตรวจสอบเสร็จสิ้น: ไม่แน่ชัด')
+              : L('Inspection could not finish', 'การตรวจสอบไม่สำเร็จ');
+      // This comes from the actual inspection response (Gemini's item_name and
+      // the YOLO detections passed through the gateway), not from demo state.
+      var detail = S.dep.aiDetail || {};
+      var labels = (detail.detections || []).map(function (d) { return d['class'] || d.class_name; }).filter(Boolean);
+      var aiEvidence = '';
+      if (ai === 'result') {
+        var sourceUnavailable = detail.source === 'unavailable' || /vision analysis unavailable|inspection unavailable|quota|rate limit/i.test(detail.reason || '');
+        // YOLO is a safety hint, not the semantic Decision Engine.  In
+        // particular, do not call a background false-positive (for example a
+        // couch) the user's detected item when Gemini did not return a verdict.
+        var itemName = sourceUnavailable ? '' : (detail.item_name || '');
+        var reason = sourceUnavailable
+          ? (/quota|rate limit/i.test(detail.reason || '')
+            ? L('Gemini is temporarily rate-limited. Please wait a moment and try again; this is not a recognition of the item.', 'Gemini ใช้โควตาชั่วคราวครบแล้ว กรุณารอสักครู่แล้วลองใหม่ ผลนี้ไม่ได้เกิดจากการระบุสิ่งของ')
+            : L('Vision analysis is temporarily unavailable. This result is not a recognition of the item.', 'ระบบวิเคราะห์ภาพชั่วคราวไม่พร้อมใช้งาน ผลนี้ไม่ได้เกิดจากการระบุสิ่งของ'))
+          : (detail.reason || L('No additional explanation was returned.', 'ไม่มีคำอธิบายเพิ่มเติมจากระบบ'));
+        aiEvidence = '<div class="card" style="padding:16px;border:1px solid var(--line);background:var(--panel);display:grid;gap:8px">' +
+          '<div class="small" style="font-weight:700">' + esc(L('AI inspection details', 'รายละเอียดผลตรวจ AI')) + '</div>' +
+          '<div><span class="small">' + esc(sourceUnavailable ? L('Gemini result', 'ผลจาก Gemini') : L('Detected item', 'สิ่งของที่ตรวจพบ')) + ': </span><strong>' + esc(sourceUnavailable ? L('Unavailable for this attempt', 'ยังไม่ได้รับผลในการตรวจครั้งนี้') : (itemName || L('No item was identified', 'ไม่สามารถระบุสิ่งของได้'))) + '</strong></div>' +
+          (!sourceUnavailable && labels.length ? '<div class="small">' + esc(L('Object detector labels', 'ป้ายกำกับจากตัวตรวจจับวัตถุ')) + ': ' + esc(labels.join(', ')) + '</div>' : '') +
+          '<div class="small">' + esc(L('Reason', 'เหตุผล')) + ': ' + esc(reason) + '</div>' +
+          '</div>';
+      }
       var chip = pending ? '<span class="chip chip-info"><span class="dot"></span>' + esc(L('Analyzing', 'กำลังวิเคราะห์')) + '</span>'
         : outcome === 'approved' ? U.st('approved')
         : outcome === 'rejected' ? U.st('rejected')
@@ -276,20 +315,29 @@
         (ai === 'result' && outcome === 'approved' ? '<span class="chip chip-ok" style="position:absolute;left:14px;top:14px">' + I('check') + esc(L('Cleared', 'ผ่าน')) + '</span>' : '') +
         '</div>' +
         '<div class="od-stack" style="--od-gap:16px">' +
-        '<div class="od-row" style="justify-content:space-between"><h1 class="h1">' + esc(L('Inspecting your item', 'กำลังตรวจสอบสิ่งของ')) + '</h1>' + chip + '</div>' +
+        '<div class="od-row" style="justify-content:space-between"><h1 class="h1">' + esc(heading) + '</h1>' + chip + '</div>' +
         '<div class="steps">' + steps.map(function (s, i) {
           return '<div class="step-row ' + s[1] + '"><span class="st-n">' + (s[1] === 'is-done' ? '✓' : (i + 1)) + '</span>' +
             '<div><div class="st-title">' + esc(s[0]) + '</div></div></div>';
         }).join('') + '</div>' +
         (pending ? '<div class="od-row">' + U.progressLine() + '<span class="small">' + esc(L('This usually takes a few seconds…', 'มักใช้เวลาสักครู่…')) + '</span></div>' +
           '<div class="caption">' + esc(L('Progress is not a fabricated percentage', 'ไม่แสดงความคืบหน้าที่แต่งขึ้น')) + '</div>' : '') +
+        aiEvidence +
         (ai === 'result' && outcome === 'approved' ?
           U.banner({ kind: 'ok', title: L('No prohibited item detected in the captured image', 'ไม่พบสิ่งของต้องห้ามในรูปภาพ'), text: esc(L('Continue to open the locker and place your item.', 'ดำเนินการเพื่อเปิดตู้และวางสิ่งของของคุณ')) }) : '') +
         (ai === 'result' && outcome === 'rejected' ?
           U.banner({ kind: 'danger', title: L('Deposit blocked', 'ไม่อนุญาตให้ฝาก'), text: esc(L('A prohibited category may be present. Cancel safely or inspect a different item.', 'อาจเป็นสิ่งของต้องห้าม ยกเลิกอย่างปลอดภัย หรือตรวจสอบสิ่งของอื่น')) }) : '') +
         (ai === 'result' && outcome === 'inconclusive' ?
           U.banner({ kind: 'warn', title: L('Inspection inconclusive', 'ผลตรวจสอบไม่แน่ชัด'), text: esc(L('Retake the photo so the item is clearer.', 'ถ่ายภาพใหม่ให้สิ่งของชัดเจนขึ้น')) }) : '') +
-        (ai === 'error' ? U.banner({ kind: 'danger', title: L('Inspection timed out', 'การตรวจสอบหมดเวลา'), text: esc(L('Deposit stays blocked. Retry safely — nothing unlocks.', 'ยังไม่สามารถฝากได้ ลองใหม่ได้อย่างปลอดภัย — ไม่มีการปลดล็อก')) }) : '') +
+        (ai === 'error' ? U.banner({ kind: 'danger', title: ({
+            state: L('This deposit cannot be inspected again', 'ไม่สามารถตรวจสอบรายการฝากนี้ซ้ำได้'),
+            camera: L('Camera unavailable', 'กล้องไม่พร้อมใช้งาน'),
+            network: L('Cannot reach the locker system', 'เชื่อมต่อระบบตู้ไม่ได้'),
+            failed: L('Inspection could not run', 'ไม่สามารถตรวจสอบได้')
+          })[S.dep.aiErrorKind] || L('Inspection timed out', 'การตรวจสอบหมดเวลา'),
+          text: esc(S.dep.aiErrorKind === 'state'
+            ? L('Cancel this deposit and start again. Nothing unlocks.', 'กรุณายกเลิกรายการนี้แล้วเริ่มฝากใหม่ — ไม่มีการปลดล็อก')
+            : L('Deposit stays blocked. Retry safely — nothing unlocks.', 'ยังไม่สามารถฝากได้ ลองใหม่ได้อย่างปลอดภัย — ไม่มีการปลดล็อก')) }) : '') +
         '</div></div></div>';
     },
     footer: function () {
@@ -386,6 +434,7 @@
           [L('Recorded by', 'บันทึกโดย'), esc(L('Gateway — not editable by user', 'เกตเวย์ — ผู้ใช้แก้ไขไม่ได้'))]
         ]) +
         U.banner({ kind: 'info', title: L('Pricing example', 'ตัวอย่างค่าบริการ'), text: esc(L('Base ' + C.fmtMoney(ex.base) + ' + ' + ex.kg + ' kg × ' + ex.hours + ' h × ' + C.fmtMoney(ex.rate) + '/kg/h ≈ ' + C.fmtMoney(ex.total) + ' (illustrative, not final)', 'ค่าฐาน ' + C.fmtMoney(ex.base) + ' + ' + ex.kg + ' กก. × ' + ex.hours + ' ชม. × ' + C.fmtMoney(ex.rate) + '/กก./ชม. ≈ ' + C.fmtMoney(ex.total) + ' (โดยประมาณ ไม่ใช่ราคาจริง)')) }) +
+        (S.dep.weightWarn ? U.banner({ kind: 'danger', title: L('Weight changed before locking', 'น้ำหนักเปลี่ยนก่อนล็อกตู้'), text: esc(S.dep.weightWarn) }) : '') +
         (w.state !== 'stable' ? U.banner({ kind: 'warn', text: esc(L('Confirmation is disabled until a fresh, stable, in-limit reading exists.', 'ปุ่มยืนยันจะถูกปิดจนกว่าจะได้ค่าใหม่ คงที่ และไม่เกินขีดจำกัด')) }) : '') +
         '</div></div>';
     },
@@ -409,12 +458,15 @@
       g();
       var w = weightInfo();
       var ex = C.feeFor(w.val || 4, 3.5);
+      // Live: show what the AI inspection named, not the prototype's backpack.
+      var aiName = window.LocklyLive && window.LocklyLive.active && S.dep.aiDetail && S.dep.aiDetail.item_name
+        ? String(S.dep.aiDetail.item_name) : null;
       return '<div class="reveal split">' +
         '<div class="od-stack" style="--od-gap:16px">' + depStepper('09') +
         '<h1 class="h1">' + esc(L('Review your deposit', 'ทวนรายการฝากของ')) + '</h1>' +
         '<div class="card od-stack" style="--od-gap:12px">' +
         '<div class="record-top"><div class="record-thumb">' + I('package') + '</div>' +
-        '<div><div class="strong">' + esc(L('Backpack (captured)', 'เป้ (ตามที่ถ่าย)')) + '</div>' +
+        '<div><div class="strong">' + esc(aiName ? aiName + L(' (captured)', ' (ตามที่ถ่าย)') : L('Backpack (captured)', 'เป้ (ตามที่ถ่าย)')) + '</div>' +
         '<div class="small">' + esc(L('AI result: no prohibited item detected in image', 'ผล AI: ไม่พบสิ่งของต้องห้ามในรูปภาพ')) + '</div></div></div>' +
         U.kv([
           [L('Recorded weight', 'น้ำหนักที่บันทึก'), '<span class="num" data-live="weight-review">' + esc(C.fmtKg(w.val || 4)) + '</span>'],
@@ -424,7 +476,7 @@
         U.banner({ kind: 'info', text: esc(L('If the item changes after inspection, inspection must repeat. Sensor presence cannot prove the item matches the photo.', 'หากสิ่งของเปลี่ยนหลังตรวจสอบ ต้องตรวจสอบใหม่ การตรวจจับด้วยเซ็นเซอร์ไม่พิสูจน์ว่าตรงกับรูปภาพ')) }) +
         '</div>' +
         '<div class="od-stack" style="--od-gap:16px">' +
-        U.ticket({ tx: { id: L('New deposit', 'การฝากใหม่'), locker: '01', weight: w.val || 4, depositedAt: C.vnow(), item: 'backpack' }, fee: ex }) +
+        U.ticket({ tx: { id: L('New deposit', 'การฝากใหม่'), locker: '01', weight: w.val || 4, depositedAt: C.vnow(), item: aiName || 'backpack' }, fee: ex }) +
         U.banner({ kind: 'info', text: esc(L('Billing starts only after the deposit is secured successfully.', 'คิดค่าบริการเมื่อการฝากสำเร็จและปิดล็อกเรียบร้อยเท่านั้น')) }) +
         U.banner({ kind: 'warn', text: esc(L('AI screening is guidance — it does not guarantee contents are safe.', 'การตรวจสอบด้วย AI เป็นคำแนะนำ — ไม่รับประกันว่าเนื้อหาปลอดภัย')) }) +
         '</div></div>';
@@ -515,8 +567,12 @@
     chrome: 'kiosk', title: ['Deposit successful — claim', 'ฝากสำเร็จ — รับสิทธิ์'],
     main: function () {
       g();
-      var claim = S.demo.claim;
       var tx = C.activeTx();
+      // Live: the gateway's transaction says whether the phone has claimed it.
+      // The prototype's S.demo.claim defaults to 'claimed' and would hide the QR.
+      var claim = window.LocklyLive && window.LocklyLive.active
+        ? (tx && tx.claim === 'claimed' ? 'claimed' : 'waiting')
+        : S.demo.claim;
       var url = (window.LocklyLive && window.LocklyLive.active ? window.LocklyLive.claimUrl(tx) : null) || ('https://lockly.demo/c/' + (tx ? tx.claimTok : 'CL-new'));
       return '<div class="reveal split">' +
         '<div class="od-stack" style="--od-gap:16px">' + depStepper('12') +
@@ -550,7 +606,8 @@
     },
     footer: function () {
       g();
-      var claimed = S.demo.claim === 'claimed';
+      var liveTx = window.LocklyLive && window.LocklyLive.active ? C.activeTx() : null;
+      var claimed = liveTx ? liveTx.claim === 'claimed' : S.demo.claim === 'claimed';
       return '<div class="action-bar"><span class="grow"></span>' +
         (claimed
           ? U.btn({ label: L('Done — welcome', 'เสร็จสิ้น — กลับหน้าแรก'), act: 'claim-done', variant: 'primary', icon: 'check' })
@@ -720,7 +777,7 @@
     g(); resetDep(); S.demo.claim = 'claimed';
     var tx = C.activeTx(); if (tx) tx.claim = 'claimed';
     C.toast(L('Welcome back — storage is in My Storage', 'ยินดีต้อนรับ — การฝากอยู่ในรายการของฉัน'));
-    C.go('02');
+    C.go('01');
   };
 
   /* kiosk modals */

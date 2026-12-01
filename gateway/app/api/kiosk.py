@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import APIRouter, File, Header, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
-from ..hardware.camera import CameraError, decode_qr, read_upload
+from ..hardware.camera import PREVIEW_SIZE, CameraError, decode_qr, read_upload
 from ..models import FocusBody, SessionPin, VerifyPinBody
 from ..services.locker import DomainError, LockerService
 from .deps import require_kiosk
@@ -201,6 +202,58 @@ async def qr_scan(
     return {"token": payload}
 
 
+def pickup_token_from_qr(payload: str) -> str:
+    """The mobile pickup pass encodes `<base>/pickup?t=<token>`; accept a bare token too."""
+    text = payload.strip()
+    if "://" in text or text.startswith("/"):
+        values = parse_qs(urlparse(text).query).get("t")
+        return values[0] if values else ""
+    return text
+
+
+@router.post("/pickup/scan-camera")
+async def pickup_scan_camera(
+    request: Request,
+    token: str | None = None,
+    x_kiosk_token: str | None = Header(default=None),
+) -> dict:
+    """Retrieval screen: grab a frame from the Pi camera and read the pickup QR.
+
+    The kiosk polls this while the scan screen is open.  No QR in the frame is a
+    normal outcome (`found: false`), not an error; a QR that is not a valid,
+    unexpired pickup pass raises the same errors as `/scan`.
+    """
+    kiosk(request, x_kiosk_token or token)
+    svc = service(request)
+    try:
+        grab = getattr(svc.camera, "grab_for_scan", svc.camera.grab)
+        capture = await asyncio.to_thread(grab)
+    except CameraError as exc:
+        raise DomainError(503, "camera_unavailable", str(exc)) from exc
+    request.app.state.last_scan_jpeg = capture.jpeg  # for /pickup/last-frame
+    payload = await asyncio.to_thread(decode_qr, capture.jpeg)
+    if not payload:
+        return {"found": False}
+    pickup = pickup_token_from_qr(payload)
+    if not pickup:
+        raise DomainError(401, "invalid_pickup_token", "QR code is not a Lockly pickup pass")
+    return {"found": True, "tx": await svc.scan_pickup(pickup)}
+
+
+@router.get("/pickup/last-frame")
+async def pickup_last_frame(
+    request: Request,
+    token: str | None = None,
+    x_kiosk_token: str | None = Header(default=None),
+) -> Response:
+    """The last frame the pickup scanner looked at (diagnosing unread QR codes)."""
+    kiosk(request, x_kiosk_token or token)
+    jpeg = getattr(request.app.state, "last_scan_jpeg", None)
+    if not jpeg:
+        raise DomainError(404, "no_frame", "The scanner has not captured a frame yet")
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @router.get("/inspections/{inspection_id}/image")
 async def inspection_image(
     inspection_id: str,
@@ -265,9 +318,10 @@ async def stream(request: Request, token: str | None = None, x_kiosk_token: str 
 
     async def frames():
         while True:
-            capture = await asyncio.to_thread(camera.grab, (960, 540))
+            capture = await asyncio.to_thread(camera.grab, PREVIEW_SIZE)
             yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(capture.jpeg)).encode() + b"\r\n\r\n" + capture.jpeg + b"\r\n"
-            await asyncio.sleep(0.12)
+            # Avoid sending stale buffered frames while still limiting CPU use.
+            await asyncio.sleep(0.06)
 
     return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
 

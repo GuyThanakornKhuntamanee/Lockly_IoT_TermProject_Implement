@@ -16,7 +16,7 @@ from .api import admin, kiosk, owner, system
 from .config import GATEWAY_DIR, Settings, get_settings
 from .events import EventBus
 from .hardware.camera import build_camera
-from .hardware.lighting import UsbLights, build_light
+from .hardware.lighting import AutoLightController, UsbLights, build_light
 from .hardware.presence import PresenceTracker, build_presence
 from .monitor import SensorLoop
 from .mqtt import MqttLink
@@ -117,8 +117,28 @@ def create_app(
                 tracker,
                 light_,
                 settings.mqtt_stale_seconds,
+                auto_light=(
+                    AutoLightController(
+                        usb_lights,
+                        settings.usb_light_on_below,
+                        settings.usb_light_off_above,
+                        settings.usb_light_hold_seconds,
+                    )
+                    if settings.usb_light_auto and settings.usb_lighting_mode == "usb_power"
+                    else None
+                ),
             )
             sensor_loop.start()
+
+        async def reservation_sweeper() -> None:
+            while True:
+                await asyncio.sleep(15)
+                try:
+                    await svc.release_stale_reservation()
+                except Exception as exc:  # noqa: BLE001 - keep sweeping
+                    logging.getLogger(__name__).warning("reservation sweep: %s", exc)
+
+        sweeper = asyncio.create_task(reservation_sweeper()) if start_background else None
 
         app.state.settings = settings
         app.state.service = svc
@@ -129,6 +149,8 @@ def create_app(
 
         yield
 
+        if sweeper:
+            sweeper.cancel()
         if sensor_loop:
             await sensor_loop.stop()
         if hasattr(mqtt_, "stop"):

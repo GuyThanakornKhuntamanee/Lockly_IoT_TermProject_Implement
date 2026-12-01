@@ -18,9 +18,9 @@
     sceneMs: 5000,
     loop: true,
     presenceDistanceCm: 100,     /* proposed prototype default */
-    presenceDebounceMs: 1000,
+    presenceDebounceMs: 150,
     absenceGraceMs: 10000,
-    exitTransitionMs: 400,
+    exitTransitionMs: 150,
     tapToStart: true,
     audio: false,
     reducedMotion: true,
@@ -388,20 +388,48 @@
     if (st) st.classList.add('c-exiting');
     window.setTimeout(function () {
       LC.exiting = false;
-      if (C.getState().screen === '40') C.go('01');
+      if (C.getState().screen === '40') C.go('01');   /* a person is here: welcome page (tap to start) */
       /* Leaving by tap with nobody in front: start the countdown again. */
       if (LC.presence === 'absent') { LC.absenceAt = Date.now(); LC.graceArmed = true; }
     }, CONFIG.exitTransitionMs);
   }
+  /* Nobody in front and nobody touching -> Commercial page, from any screen
+     except where leaving would strand something physical:
+       HOLD   the locker is open or the item is inside (unlock, weigh, review,
+              PIN, secure; collect and return) -> never left automatically.
+       PHONE  the person is busy on their phone (claim QR, pickup-QR scan,
+              payment QR) and not touching the kiosk -> a longer grace.
+     An in-progress deposit that never opened the locker is cancelled first. */
+  var HOLD_SCREENS = { '07': 1, '08': 1, '09': 1, '10': 1, '11': 1, '17': 1, '18': 1, '19': 1 };
+  var PHONE_SCREENS = { '12': 1, '13': 1, '16': 1 };
+  /* Inside a deposit/retrieval people read, frame the photo or think of a PIN
+     without touching the screen, and the ultrasonic can miss them; only a long
+     stretch with no touch at all counts as an abandoned transaction. */
+  var FLOW_GRACE_MS = 120000;    /* 2 min without a touch mid-transaction */
+  var PHONE_GRACE_MS = 180000;   /* 3 min while they use their phone */
+  function graceFor(s) {
+    if (s.screen === '01' || s.screen === '02') return CONFIG.absenceGraceMs;  /* 10 s on the welcome screens */
+    return PHONE_SCREENS[s.screen] ? PHONE_GRACE_MS : FLOW_GRACE_MS;
+  }
   function safeToEnter() {
     var s = C.getState();
-    return (s.screen === '01' || s.screen === '02') &&
-      !s.modal && !s.sessionWarned &&
-      s.dep && s.dep.step === '03' && s.ret && s.ret.step === '13';
+    if (s.screen === String(CONFIG.screenId) || HOLD_SCREENS[s.screen]) return false;
+    if (s.screen === '06' && s.dep && s.dep.ai === 'pending') return false;  /* AI still inspecting */
+    return true;
+  }
+  function enterCommercial() {
+    var s = C.getState();
+    if (s.screen !== '01' && s.screen !== '02') {
+      if (window.LocklyLive && typeof window.LocklyLive.abandonForCommercial === 'function') {
+        window.LocklyLive.abandonForCommercial(s.screen);
+      }
+      s.modal = null;
+    }
+    C.go(String(CONFIG.screenId));
   }
   function setPresence(state) {
     var now = Date.now();
-    if (state !== LC.presence && now - LC.lastPresenceAt < CONFIG.presenceDebounceMs) {
+    if (state !== 'present' && state !== LC.presence && now - LC.lastPresenceAt < CONFIG.presenceDebounceMs) {
       if (LC.debTimer) clearTimeout(LC.debTimer);
       LC.debTimer = window.setTimeout(function () { LC.debTimer = null; setPresence(state); }, CONFIG.presenceDebounceMs);
       return;
@@ -430,9 +458,9 @@
     if (!CONFIG.enabled || !LC.graceArmed || LC.presence !== 'absent') return;
     if (C.getState().screen === '40') return;
     if (!safeToEnter()) return; /* active interaction holds the grace; re-checked each tick */
-    if (Date.now() - Math.max(LC.absenceAt, LC.lastActivityAt) >= CONFIG.absenceGraceMs) {
+    if (Date.now() - Math.max(LC.absenceAt, LC.lastActivityAt) >= graceFor(C.getState())) {
       LC.graceArmed = false;
-      C.go('40');
+      enterCommercial();   /* nobody in front of the kiosk: Commercial page */
     }
   }
   function onRender(id) {

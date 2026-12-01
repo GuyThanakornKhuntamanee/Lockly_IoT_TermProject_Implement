@@ -17,7 +17,9 @@ from ..config import Settings
 
 log = logging.getLogger(__name__)
 
-PREVIEW_SIZE = (960, 540)
+# The browser preview is for framing only.  Keep it deliberately lightweight;
+# the separate still capture below remains high-resolution for AI inspection.
+PREVIEW_SIZE = (640, 360)
 STILL_SIZE = (1640, 1232)
 
 
@@ -43,6 +45,10 @@ class Camera:
     def open(self) -> None: ...
     def close(self) -> None: ...
     def grab(self, size: tuple[int, int] = STILL_SIZE) -> Capture: ...
+
+    def grab_for_scan(self) -> Capture:
+        """A frame for reading a QR code held up to the camera."""
+        return self.grab()
 
     def stream(self, fps: int = 8):
         while True:
@@ -118,6 +124,7 @@ class PiCamera(Camera):
         self._burst_frames = max(1, int(getattr(settings, "camera_burst_frames", 3)))
         self._burst_delay = max(0, int(getattr(settings, "camera_burst_delay_ms", 120))) / 1000
         self._controls = None
+        self._scan_af = False  # continuous AF switched on by the QR scanner
 
     def _apply_focus(self, camera) -> None:
         try:
@@ -159,7 +166,7 @@ class PiCamera(Camera):
         camera = Picamera2()
         camera.configure(
             camera.create_video_configuration(
-                main={"size": STILL_SIZE, "format": "XBGR8888"},
+                main={"size": STILL_SIZE, "format": "XRGB8888"},
                 lores={"size": PREVIEW_SIZE, "format": "YUV420"},
                 display="lores",
             )
@@ -212,10 +219,42 @@ class PiCamera(Camera):
             self._camera.close()
             self._camera = None
 
+    def grab_for_scan(self) -> Capture:
+        """QR scanning: phones are held anywhere from ~15 to 50 cm, closer than
+        the fixed inspection focus, and a dense code blurs out. Switch to
+        continuous autofocus while the scan screen polls, and take a single
+        frame (no burst) to keep each poll fast."""
+        self.open()
+        assert self._camera is not None
+        if not self._scan_af and self._controls is not None:
+            try:
+                self._camera.set_controls({"AfMode": self._controls.AfModeEnum.Continuous})
+                self._scan_af = True
+            except Exception as exc:  # noqa: BLE001 - fixed-focus modules
+                log.info("scan autofocus unavailable: %s", exc)
+        frame = self._to_bgr(self._camera.capture_array("main"), "main")
+        ok, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+        if not ok:
+            raise CameraError("could not encode camera frame")
+        return Capture(jpeg=buffer.tobytes(), width=frame.shape[1], height=frame.shape[0])
+
+    def _restore_inspection_focus(self) -> None:
+        """Undo the scanner's autofocus before an inspection still."""
+        if not self._scan_af or self._camera is None:
+            return
+        self._scan_af = False
+        try:
+            self._apply_focus(self._camera)
+            time.sleep(0.3)  # let the lens settle back to the configured position
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not restore inspection focus: %s", exc)
+
     def grab(self, size: tuple[int, int] = STILL_SIZE) -> Capture:
         self.open()
         assert self._camera is not None
         stream = "lores" if size == PREVIEW_SIZE else "main"
+        if stream == "main":
+            self._restore_inspection_focus()
         if stream == "main":
             self._focus_now()
             self._camera.capture_array("main")  # discard: first frame can be dark/unfocused
@@ -225,7 +264,11 @@ class PiCamera(Camera):
             frame = self._to_bgr(self._camera.capture_array(stream), stream)
         if (frame.shape[1], frame.shape[0]) != size:
             frame = cv2.resize(frame, size)
-        ok, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+        # Preview frames cross the network continuously, so a smaller JPEG is
+        # noticeably more responsive on a Raspberry Pi and Wi-Fi.  Inspection
+        # captures retain the higher quality used by the AI pipeline.
+        quality = 75 if stream == "lores" else 92
+        ok, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
         if not ok:
             raise CameraError("could not encode camera frame")
         return Capture(jpeg=buffer.tobytes(), width=size[0], height=size[1])
@@ -317,8 +360,26 @@ def decode_qr(jpeg: bytes) -> str | None:
     if image is None:
         return None
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    text, _points, _ = cv2.QRCodeDetector().detectAndDecode(gray)
-    return text or None
+    # A QR on a phone screen is bright, low-contrast against the room and often
+    # slightly soft; try a contrast-boosted copy and smaller scales, with both
+    # OpenCV detectors, and stop at the first hit.
+    enhanced = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+    images = [gray, enhanced]
+    if max(gray.shape[:2]) > 900:
+        for scale in (0.5, 0.75):
+            images.append(cv2.resize(enhanced, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA))
+    detectors = [cv2.QRCodeDetector()]
+    if hasattr(cv2, "QRCodeDetectorAruco"):
+        detectors.append(cv2.QRCodeDetectorAruco())
+    for candidate in images:
+        for detector in detectors:
+            try:
+                text, _points, _ = detector.detectAndDecode(candidate)
+            except cv2.error:
+                continue
+            if text:
+                return text
+    return None
 
 
 def encode_png(jpeg: bytes) -> bytes:

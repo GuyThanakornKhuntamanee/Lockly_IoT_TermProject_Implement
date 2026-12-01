@@ -145,25 +145,55 @@ def build_light(settings: Settings) -> LightSensor:
 
 
 class UsbLights:
-    """Switches one hub port. Refuses when it cannot prove the port is safe."""
+    """Switches USB port power for the LED lamps with uhubctl.
+
+    USB_HUB_LOCATION may list several hubs ("1,2,3,4"): the Pi 5 gangs VBUS for
+    all four USB-A ports, so the lamps only lose power when every port is off.
+    An empty USB_HUB_PORT means every port of each listed hub. Refuses to switch
+    while a USB storage device is attached.
+    """
 
     def __init__(self, settings: Settings) -> None:
         self.mode = settings.usb_lighting_mode
-        self.location = settings.usb_hub_location
-        self.port = settings.usb_hub_port
+        self.locations = [part.strip() for part in str(settings.usb_hub_location).split(",") if part.strip()]
+        self.port = str(settings.usb_hub_port or "").strip()
+        command = [getattr(settings, "uhubctl_path", "") or "uhubctl"]
+        if getattr(settings, "uhubctl_sudo", False):
+            command = ["sudo", "-n", *command]
+        self._command = command
         self._enabled = False
+        # The state the lamps return to after a temporary change (capture
+        # lighting). The auto controller moves it with the ambient light.
+        self.baseline = False
         self.last_error: str | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def location(self) -> str:
+        return self.locations[0] if self.locations else ""
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
 
     def _run(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["uhubctl", *args], capture_output=True, text=True, timeout=10)
+        return subprocess.run([*self._command, *args], capture_output=True, text=True, timeout=10)
+
+    def _target(self, location: str) -> list[str]:
+        args = ["-l", location]
+        if self.port:
+            args += ["-p", self.port]
+        return args
 
     def status(self) -> dict:
         if self.mode != "usb_power":
             return {"mode": self.mode, "available": False, "reason": "screen_only mode"}
+        if not self.locations:
+            return {"mode": self.mode, "available": False, "reason": "USB_HUB_LOCATION is empty"}
         try:
-            listed = self._run("-l", self.location, "-p", self.port)
+            listed = self._run(*self._target(self.location))
         except FileNotFoundError:
-            return {"mode": self.mode, "available": False, "reason": "uhubctl not installed"}
+            return {"mode": self.mode, "available": False, "reason": "uhubctl not found"}
         except subprocess.SubprocessError as exc:
             return {"mode": self.mode, "available": False, "reason": str(exc)}
         if listed.returncode != 0 or "Current status" not in listed.stdout:
@@ -180,18 +210,68 @@ class UsbLights:
         return any(line.split()[-1:] == ["usb"] for line in listed.stdout.splitlines())
 
     def set(self, on: bool) -> bool:
-        state = self.status()
-        if not state["available"]:
-            self.last_error = state["reason"]
-            return False
-        action = "on" if on else "off"
-        result = self._run("-l", self.location, "-p", self.port, "-a", action)
-        if result.returncode != 0:
-            self.last_error = result.stderr.strip()[:200] or f"uhubctl exit {result.returncode}"
-            return False
-        self._enabled = on
-        return True
+        with self._lock:
+            state = self.status()
+            if not state["available"]:
+                self.last_error = state["reason"]
+                return False
+            action = "on" if on else "off"
+            for location in self.locations:
+                result = self._run(*self._target(location), "-a", action)
+                if result.returncode != 0:
+                    self.last_error = result.stderr.strip()[:200] or f"uhubctl exit {result.returncode}"
+                    return False
+            self._enabled = on
+            self.last_error = None
+            return True
 
     def restore(self) -> None:
-        if self._enabled:
-            self.set(False)
+        """After a temporary change (capture lighting), return to the baseline."""
+        if self._enabled != self.baseline:
+            self.set(self.baseline)
+
+
+class AutoLightController:
+    """USB lamps on in the dark, off in the light, with hysteresis and a hold time."""
+
+    def __init__(self, lights: UsbLights, on_below: float, off_above: float, hold_seconds: float) -> None:
+        self.lights = lights
+        self.on_below = on_below
+        self.off_above = max(off_above, on_below)
+        self.hold_seconds = max(0.0, hold_seconds)
+        self.want: bool | None = None  # last state applied successfully; None = unknown
+        self._candidate: bool | None = None
+        self._since = 0.0
+        self._retry_after = 0.0
+
+    def decide(self, level: float | None, now: float) -> bool | None:
+        """Return the new lamp state once a change has held long enough, else None."""
+        if level is None or now < self._retry_after:
+            self._candidate = None
+            return None
+        if level < self.on_below:
+            target = True
+        elif level > self.off_above:
+            target = False
+        else:
+            self._candidate = None  # inside the dead band: keep whatever is on
+            return None
+        if target == self.want:
+            self._candidate = None
+            return None
+        if self._candidate != target:
+            self._candidate = target
+            self._since = now
+        if now - self._since >= self.hold_seconds:
+            self._candidate = None
+            return target
+        return None
+
+    def apply(self, target: bool, now: float) -> bool:
+        self.lights.baseline = target
+        ok = self.lights.set(target)
+        if ok:
+            self.want = target
+        else:
+            self._retry_after = now + 30  # do not hammer uhubctl while it is failing
+        return ok

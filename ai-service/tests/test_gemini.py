@@ -46,6 +46,19 @@ def test_propagates_timeout_to_pipeline(client):
         service.analyze(b"jpeg", [])
 
 
+def test_rate_limit_opens_a_short_circuit_breaker(client):
+    service, generate = client
+    generate.side_effect = RuntimeError("HTTP 429 RESOURCE_EXHAUSTED")
+
+    with pytest.raises(gemini_service.GeminiRateLimited):
+        service.analyze(b"jpeg", [])
+    assert generate.call_count == 1
+
+    with pytest.raises(gemini_service.GeminiRateLimited):
+        service.analyze(b"jpeg", [])
+    assert generate.call_count == 1
+
+
 def test_sdk_serializes_schema_without_live_request(monkeypatch):
     import json
 
@@ -67,3 +80,56 @@ def test_sdk_serializes_schema_without_live_request(monkeypatch):
     assert set(config["responseSchema"]["required"]) == {
         "detected_items", "risk_level", "decision", "reason",
     }
+
+
+BOOK = '{"detected_items":["book"],"risk_level":"low","decision":"ALLOW","reason":"Visible book"}'
+
+
+@pytest.fixture
+def fallback_client(monkeypatch):
+    factory = Mock()
+    monkeypatch.setattr(gemini_service.genai, "Client", factory)
+    service = gemini_service.GeminiService(
+        "test-key", "primary", 2000, 2, fallback_models=("fallback",)
+    )
+    return service, factory.return_value.models.generate_content
+
+
+def test_rate_limited_primary_falls_back_to_next_model(fallback_client):
+    service, generate = fallback_client
+    ok = Mock(text=BOOK)
+    generate.side_effect = [RuntimeError("429 RESOURCE_EXHAUSTED"), ok]
+
+    assert service.analyze(b"jpeg", []).decision is Decision.ALLOW
+    assert [c.kwargs["model"] for c in generate.call_args_list] == ["primary", "fallback"]
+
+    # The primary stays in cooldown, so the next request goes straight to the fallback.
+    generate.side_effect = [ok]
+    assert service.analyze(b"jpeg", []).decision is Decision.ALLOW
+    assert generate.call_args_list[-1].kwargs["model"] == "fallback"
+
+
+def test_unavailable_primary_falls_back_to_next_model(fallback_client):
+    service, generate = fallback_client
+    generate.side_effect = [RuntimeError("503 UNAVAILABLE"), Mock(text=BOOK)]
+    assert service.analyze(b"jpeg", []).decision is Decision.ALLOW
+    assert [c.kwargs["model"] for c in generate.call_args_list] == ["primary", "fallback"]
+
+
+def test_all_models_rate_limited_raises_rate_limited(fallback_client):
+    service, generate = fallback_client
+    generate.side_effect = RuntimeError("429 RESOURCE_EXHAUSTED")
+    with pytest.raises(gemini_service.GeminiRateLimited):
+        service.analyze(b"jpeg", [])
+    assert generate.call_count == 2
+    with pytest.raises(gemini_service.GeminiRateLimited):
+        service.analyze(b"jpeg", [])
+    assert generate.call_count == 2
+
+
+def test_invalid_output_does_not_fall_back(fallback_client):
+    service, generate = fallback_client
+    generate.return_value.text = "invalid json"
+    with pytest.raises((ValueError, ValidationError)):
+        service.analyze(b"jpeg", [])
+    assert {c.kwargs["model"] for c in generate.call_args_list} == {"primary"}

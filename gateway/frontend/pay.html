@@ -83,6 +83,9 @@
           button.disabled = true;
         } else {
           button.disabled = false;
+          // Opened from the Lockly app's "Open payment" scan: the scan is the
+          // (simulated) payment, so confirm without a second tap.
+          if (new URLSearchParams(location.search).get('auto') === '1') button.click();
         }
       })
       .catch(function (err) { stateEl.className = 'state err'; stateEl.textContent = err.message; });
